@@ -570,7 +570,7 @@ export default function Finance({ user }: { user: any }) {
                             </small>
                           )}
                         </td>
-                        <td>
+                        <td className="row-actions">
                           {e.needs_signatures &&
                             signer &&
                             !e.signatures.some((s: any) => s.signer === signer) && (
@@ -1234,7 +1234,6 @@ function Setup({ d, act, busy, remove }: any) {
       isNew ? "เพิ่มบัญชีแล้ว" : "บันทึกแล้ว",
     ).then((ok: boolean) => ok && setAcct(null));
   };
-  const cash = acct && acct !== "new" && acct.kind === "cash";
   return (
     <>
       <section className="panel">
@@ -1260,7 +1259,7 @@ function Setup({ d, act, busy, remove }: any) {
               {d.accounts.map((a: any) => (
                 <tr key={a.id}>
                   <td>{a.name}</td>
-                  <td>{a.kind === "bank" ? a.bank_name : "เงินสด"}</td>
+                  <td>{a.bank_name || (a.kind === "cash" ? "เงินสด" : "")}</td>
                   <td>{a.account_no}</td>
                   <td className="num">{baht(Number(a.opening_balance))}</td>
                   <td>
@@ -1268,7 +1267,7 @@ function Setup({ d, act, busy, remove }: any) {
                       {a.active ? "ใช้งาน" : "ปิดใช้งาน"}
                     </span>
                   </td>
-                  <td>
+                  <td className="row-actions">
                     <button onClick={() => setAcct(a)}>แก้ไข</button>
                     {a.kind === "bank" && (
                       <button
@@ -1305,18 +1304,14 @@ function Setup({ d, act, busy, remove }: any) {
                 autoFocus
               />
             </label>
-            {!cash && (
-              <>
-                <label>
-                  ธนาคาร
-                  <input name="bank_name" defaultValue={acct === "new" ? "" : acct.bank_name} />
-                </label>
-                <label>
-                  เลขที่บัญชี
-                  <input name="account_no" defaultValue={acct === "new" ? "" : acct.account_no} />
-                </label>
-              </>
-            )}
+            <label>
+              ธนาคาร
+              <input name="bank_name" defaultValue={acct === "new" ? "" : acct.bank_name} />
+            </label>
+            <label>
+              เลขที่บัญชี
+              <input name="account_no" defaultValue={acct === "new" ? "" : acct.account_no} />
+            </label>
             <label>
               ยอดยกมา (บาท)
               <input
@@ -1357,6 +1352,7 @@ function Setup({ d, act, busy, remove }: any) {
               {c.name}
               <small>{c.direction === "in" ? "รายรับ" : "รายจ่าย"}</small>
             </span>
+            <span className="row-actions">
             <button
               disabled={busy}
               onClick={() =>
@@ -1386,6 +1382,7 @@ function Setup({ d, act, busy, remove }: any) {
             >
               ลบ
             </button>
+            </span>
           </div>
         ))}
       </section>
