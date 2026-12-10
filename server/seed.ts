@@ -36,75 +36,63 @@ async function add(kind: string, data: any) {
   );
   return id;
 }
-const cats = await Promise.all(
-  ["พระพุทธรูป", "พระเครื่อง", "เครื่องเสียง", "เฟอร์นิเจอร์", "ที่ดิน"].map(
-    (name, i) =>
-      add("category", {
-        name,
-        type: i === 4 ? "immovable" : "movable",
-        parent_id: null,
-        active: true,
-        fields:
-          i === 0
-            ? ["วัสดุ", "ขนาด", "ศิลปะ", "จารึก"]
-            : i === 4
-              ? ["เลขที่โฉนด", "เนื้อที่"]
-              : [],
-      }),
-  ),
-);
-const a = await add("location", {
-  name: "อาคาร A",
-  parent_id: null,
-  active: true,
-});
-const b = await add("location", {
-  name: "อาคาร B",
-  parent_id: null,
-  active: true,
-});
-const cabinet = await add("location", {
-  name: "ตู้ 01",
-  parent_id: b,
-  active: true,
-});
-const hall = await add("location", {
-  name: "ศาลาการเปรียญ",
-  parent_id: null,
-  active: true,
-});
-const land = await add("location", {
-  name: "พื้นที่วัด",
-  parent_id: null,
-  active: true,
-});
-for (const [i, name] of [
-  "พระพุทธรูปปางมารวิชัย",
-  "พระเครื่องสมเด็จ",
-  "เครื่องขยายเสียง",
-  "โต๊ะไม้",
-  "ที่ดินวัด",
-].entries())
+// Categories and storage locations come only from the temple's requirements
+// (server/defaults.ts); the demonstration assets below use those lists.
+await applyDefaults(t, u);
+const named = async (kind: string, name: string, type?: string) =>
+  (
+    await db.query(
+      "SELECT id FROM records WHERE temple_id=$1 AND kind=$2 AND data->>'name'=$3 AND ($4::text IS NULL OR data->>'type'=$4)",
+      [t, kind, name, type ?? null],
+    )
+  ).rows[0].id as string;
+type Demo = [
+  string, // name
+  string, // asset type
+  string, // category name
+  string, // location name
+  string, // size
+  string, // unit
+  number, // quantity
+  "donated" | "purchased",
+  number | null, // value
+  string, // status
+];
+const demo: Demo[] = [
+  ["พระพุทธรูปปางมารวิชัย", "movable", "พระพุทธรูป", "วิหารธรรม", "large", "องค์", 1, "donated", null, "active"],
+  ["โต๊ะหมู่บูชา", "movable", "ศาสนวัตถุ", "โรงธรรมเล็ก", "medium", "ชุด", 1, "donated", null, "repair"],
+  ["พระพุทธรูปองค์ใหญ่", "fixed_movable", "พระพุทธรูป", "องค์พระใหญ่", "xlarge", "องค์", 1, "donated", null, "active"],
+  ["ปูนซีเมนต์", "supplies", "วัสดุก่อสร้าง", "โรงทาน", "small", "ถุง", 20, "purchased", 3000, "active"],
+  ["กระดาษ A4", "supplies", "วัสดุสำนักงาน", "สำนักงาน", "small", "รีม", 10, "purchased", 1200, "active"],
+  ["อาคารวิหารธรรม", "immovable", "เสนาสนะ/อาคารถาวร", "วิหารธรรม", "xlarge", "หลัง", 1, "donated", null, "active"],
+  ["ที่ดินวัด", "immovable", "ที่ดิน", "สำนักงาน", "xlarge", "แปลง", 1, "donated", null, "active"],
+];
+for (const [i, d] of demo.entries()) {
+  const [name, type, cat, loc, size, unit, quantity, method, value, status] = d;
   await add("asset", {
     code: `DEMO-${String(i + 1).padStart(4, "0")}`,
     name,
-    type: i === 4 ? "immovable" : "movable",
-    category_id: cats[i],
-    location_id: [a, cabinet, hall, a, land][i],
-    quantity: i === 3 ? 12 : 1,
-    unit: i === 4 ? "แปลง" : i === 3 ? "ตัว" : "องค์",
-    value: i === 2 ? 18000 : i === 3 ? 2500 : null,
+    type,
+    category_id: await named("category", cat, type),
+    location_id: await named("location", loc),
+    quantity,
+    unit,
+    value,
     acquisition_date: "2024-06-12",
-    acquisition_method: "donated",
-    source: "ข้อมูลสาธิต",
+    acquisition_method: method,
+    source: method === "donated" ? "ข้อมูลสาธิต" : "",
     description: "ตัวอย่างสำหรับทดลองระบบ ไม่ใช่ทะเบียนจริง",
     custodian: "ไวยาวัจกร",
-    condition: i === 2 ? "damaged" : "good",
-    status: i === 1 ? "repair" : "active",
+    size,
+    condition: "good",
+    status,
+    disposal_reason: null,
+    disposal_date: null,
+    show_in_form: true,
     notes: "",
     official: {},
     metadata: {},
   });
-await applyDefaults(t, u);
+}
 console.log("Seeded demonstration temple and administrator:", email);
 await close();
