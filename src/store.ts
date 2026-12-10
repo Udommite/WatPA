@@ -1,7 +1,8 @@
 import Dexie from "dexie";
 import {
   assetSchema,
-  writable,
+  canRead,
+  canWrite,
   type RecordRow,
   type Operation,
 } from "../shared/model";
@@ -84,7 +85,11 @@ async function list(prefix: string) {
   );
 }
 const del = (id: string) => db.table("vault").delete(account + ":" + id);
-export async function login(email: string, password: string) {
+export async function login(
+  email: string,
+  password: string,
+  retried = false,
+): Promise<any> {
   email = email.toLowerCase();
   account = email;
   let onlineUser: any;
@@ -135,6 +140,18 @@ export async function login(email: string, password: string) {
   } catch (e) {
     key = null;
     user = null;
+    if (onlineUser && !retried) {
+      // The server accepted the login but the local copy is stale (database
+      // re-created, other user id, changed password): drop this account's
+      // offline copy and start fresh from the server.
+      await db
+        .table("vault")
+        .where("id")
+        .startsWith(email + ":")
+        .delete();
+      await db.table("settings").delete(email);
+      return login(email, password, true);
+    }
     throw new Error("ปลดล็อกข้อมูลไม่ได้ หรือสิทธิ์ออฟไลน์หมดอายุ");
   }
 }
@@ -156,9 +173,9 @@ function allowed() {
 export async function importAssets(values: unknown[]) {
   return navigator.locks.request("watassets-sync", async () => {
     allowed();
-    if (!writable(user.role)) throw new Error("ไม่มีสิทธิ์นำเข้า");
+    if (!canWrite(user, "assets")) throw new Error("ไม่มีสิทธิ์นำเข้า");
     if (!values.length || values.length > 1000)
-      throw new Error("นำเข้าได้ 1–1,000 รายการ");
+      throw new Error("นำเข้าได้ 1-1,000 รายการ");
     const existing = new Set(
       (await rows())
         .filter((r) => r.kind === "asset")
@@ -328,6 +345,8 @@ export async function sync(onUpdate: () => void = () => {}) {
         throw new Error("กรุณาเข้าสู่ระบบด้วยบัญชีเดิม");
       user = me;
       await put("identity", me);
+      // People without access to the asset register have nothing to download.
+      if (!canRead(user, "assets")) return;
       for (const op of await operations()) {
         if (
           op.conflict ||

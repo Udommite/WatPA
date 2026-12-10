@@ -1,72 +1,78 @@
-﻿import React, { useEffect, useState } from "react";
+import { confirmDialog, notify } from "./dialog";
+import CategoryPie from "./CategoryPie";
+import Modal from "./Modal";
+import FileDrop from "./FileDrop";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 const Reports = React.lazy(() => import("./Reports"));
-import {
-  Package,
-  LayoutDashboard,
-  Plus,
-  MapPin,
-  Tags,
-  ClipboardCheck,
-  ArrowRightLeft,
-  FileDown,
-  Users,
-  Settings,
-  Search,
-  RefreshCw,
-  LogOut,
-  X,
-  Camera,
-  ChevronRight,
-  Landmark,
-  CheckCircle2,
-  AlertTriangle,
-  Cloud,
-  WifiOff,
-} from "lucide-react";
+const Finance = React.lazy(() => import("./Finance"));
+const Documents = React.lazy(() => import("./Documents"));
 import "@fontsource/noto-sans-thai/400.css";
 import "@fontsource/noto-sans-thai/500.css";
 import "@fontsource/noto-sans-thai/600.css";
+import "@fontsource/noto-sans-thai/700.css";
+import Swal from "sweetalert2";
 import "./style.css";
 import * as store from "./store";
 import {
   assetSchema,
   admin,
-  writable,
+  isAbbot,
+  canRead,
+  canWrite,
+  roleLabels,
+  moduleLabels,
+  modules as moduleList,
+  sizes,
+  type Module,
   type RecordRow,
   type Operation,
 } from "../shared/model";
-const nav = [
-  ["ภาพรวม", LayoutDashboard],
-  ["ทะเบียนทรัพย์สิน", Package],
-  ["เพิ่มทรัพย์สิน", Plus],
-  ["หมวดหมู่ทรัพย์สิน", Tags],
-  ["สถานที่จัดเก็บ", MapPin],
-  ["ตรวจนับทรัพย์สิน", ClipboardCheck],
-  ["ประวัติการเคลื่อนย้าย", ArrowRightLeft],
-  ["รายงานและส่งออก", FileDown],
-  ["ผู้ใช้งานและสิทธิ์", Users],
-  ["ตั้งค่า", Settings],
+// Page numbers: 0-9 are the asset pages, 10 is finance, 11 is documents.
+const nav: readonly (readonly [string, Module | "admin" | null])[] = [
+  ["ภาพรวม", "assets"],
+  ["ทะเบียนทรัพย์สิน", "assets"],
+  ["เพิ่มทรัพย์สิน", "assets"],
+  ["หมวดหมู่", "assets"],
+  ["สถานที่เก็บ", "assets"],
+  ["ตรวจนับ", "assets"],
+  ["ประวัติการแก้ไข", "assets"],
+  ["พิมพ์แบบฟอร์ม", "assets"],
+  ["ผู้ใช้งานและสิทธิ์", "admin"],
+  ["ตั้งค่าและซิงก์", null],
+  ["บัญชีรับ-จ่าย", "finance"],
+  ["เอกสารวัด", "documents"],
 ] as const;
+const groups: [string, number[]][] = [
+  ["บัญชีรับ-จ่าย", [10]],
+  ["ทรัพย์สินวัด", [0, 1, 3, 4, 5, 6, 7]],
+  ["เอกสารวัด", [11]],
+  ["ผู้ดูแล", [8, 9]],
+];
 const labels: any = {
   active: "ใช้งานอยู่",
-  review: "รอตรวจสอบ",
-  disposed: "จำหน่ายแล้ว",
-  good: "ปกติ",
-  damaged: "ชำรุด",
-  unusable: "ใช้การไม่ได้",
-  missing: "สูญหาย",
-  movable: "สังหาริมทรัพย์",
+  repair: "รอซ่อมแซม",
+  review: "รอซ่อมแซม",
+  disposed: "จำหน่ายออก",
+  unusable: "ไม่สามารถใช้งานได้",
+  lost: "สูญหาย",
+  small: "ขนาดเล็ก",
+  medium: "ขนาดกลาง (ใหญ่ครึ่งหนึ่งของตัวคน)",
+  large: "ขนาดใหญ่ (ใหญ่เท่าตัวคน)",
+  xlarge: "ขนาดใหญ่พิเศษ (ใหญ่กว่าตัวคน)",
+  movable: "สังหาริมทรัพย์ที่เคลื่อนที่ได้",
+  fixed_movable: "สังหาริมทรัพย์ที่เคลื่อนที่ไม่ได้",
+  supplies: "วัสดุ",
   immovable: "อสังหาริมทรัพย์",
   purchased: "ซื้อ",
-  donated: "รับบริจาค",
+  donated: "รับบริจาค/ผู้ถวาย",
   transferred: "รับโอน",
   other: "อื่น ๆ",
   found: "พบ",
   expected: "ยังไม่ตรวจ",
   local: "บันทึกในเครื่อง",
-  syncing: "กำลังซิงก์",
-  synced: "ซิงก์แล้ว",
+  syncing: "กำลังส่งข้อมูล",
+  synced: "ส่งข้อมูลแล้ว",
   error: "ผิดพลาด",
 };
 const date = (d: string) =>
@@ -100,7 +106,8 @@ function App() {
     [members, setMembers] = useState<any[]>([]),
     [conflict, setConflict] = useState<Operation | null>(null),
     [selected, setSelected] = useState<string[]>([]),
-    [showValue, setShowValue] = useState(false);
+    [showValue, setShowValue] = useState(false),
+    [memberOpen, setMemberOpen] = useState(false);
   const refresh = async () => {
     setData(await store.rows());
     setPictures(await store.photos());
@@ -110,8 +117,10 @@ function App() {
   const run = async (fn: () => Promise<any>) => {
     try {
       await fn();
+      return true;
     } catch (e: any) {
       setMessage(e.message);
+      return false;
     }
   };
   const sync = async () => {
@@ -132,6 +141,11 @@ function App() {
       setSyncing(false);
     }
   };
+  useEffect(() => {
+    if (!message) return;
+    void notify(message, /^เพิ่มรายการ|สำเร็จ|แล้ว$/.test(message) ? "success" : "error");
+    setMessage("");
+  }, [message]);
   useEffect(() => {
     const up = () => setOnline(navigator.onLine);
     window.addEventListener("online", up);
@@ -157,9 +171,10 @@ function App() {
     }, 30000);
     return () => clearInterval(timer);
   }, [user, online]);
-  const assets = data.filter((r) => r.kind === "asset"),
-    cats = data.filter((r) => r.kind === "category"),
-    locs = data.filter((r) => r.kind === "location");
+  const live = data.filter((r) => !r.deleted_at),
+    assets = live.filter((r) => r.kind === "asset"),
+    cats = live.filter((r) => r.kind === "category"),
+    locs = live.filter((r) => r.kind === "location");
   const pathName = (id: string, seen = new Set<string>()): string => {
     const r = locs.find((x) => x.id === id);
     if (!r || seen.has(id)) return "";
@@ -170,7 +185,7 @@ function App() {
     );
   };
   const catName = (id: string) =>
-    cats.find((c) => c.id === id)?.data.name || "—";
+    cats.find((c) => c.id === id)?.data.name || "-";
   const filtered = assets
     .filter(
       (a) =>
@@ -243,22 +258,17 @@ function App() {
     a.click();
     URL.revokeObjectURL(url);
   };
+  const can = (i: number) => {
+    const m = nav[i][1];
+    if (!user) return false;
+    if (i === 7) return canWrite(user, "assets");
+    return m === null ? true : m === "admin" ? admin(user) : canRead(user, m);
+  };
+  const firstPage = (u: any) =>
+    canRead(u, "assets") ? 0 : canRead(u, "finance") ? 10 : 11;
   if (!user)
     return (
       <div className="login">
-        <div className="login-story">
-          <img src="/icon.svg" />
-          <span>WATASSETS</span>
-          <h1>
-            ดูแลทรัพย์สินวัด
-            <br />
-            ให้เป็นระบบ
-            <br />
-            <em>และส่งต่อได้อย่างมั่นใจ</em>
-          </h1>
-          <p>ทะเบียนทรัพย์สิน • ภาพถ่าย • สถานที่จัดเก็บ</p>
-          <small>ข้อมูลของวัด เข้าถึงได้เฉพาะผู้ได้รับอนุญาต</small>
-        </div>
         <form
           className="login-box"
           onSubmit={(e) => {
@@ -270,13 +280,13 @@ function App() {
                 String(f.get("password")),
               );
               setUser(u);
+              setPage(firstPage(u));
               setMessage("");
             });
           }}
         >
-          <div className="eyebrow">ยินดีต้อนรับ</div>
-          <h2>เข้าสู่ระบบทะเบียนทรัพย์สินวัด</h2>
-          <p>ใช้อีเมลและรหัสผ่านที่ผู้ดูแลวัดจัดเตรียมให้</p>
+          <h1>ระบบบัญชีทรัพย์สินวัด</h1>
+          
           <label>
             อีเมล
             <input name="email" type="email" required autoComplete="username" />
@@ -290,59 +300,50 @@ function App() {
               autoComplete="current-password"
             />
           </label>
-          <button className="primary">
-            เข้าสู่ระบบ / ปลดล็อกออฟไลน์ <ChevronRight size={18} />
-          </button>
+          <button className="primary">เข้าสู่ระบบ</button>
           {message && (
             <div role="alert" className="warning">
               {message}
             </div>
           )}
-          <small>
-            อุปกรณ์ที่เคยเข้าสู่ระบบสามารถปลดล็อกข้อมูลออฟไลน์ได้ภายใน 8 ชั่วโมง
-            ข้อมูลในเครื่องเข้ารหัสด้วยรหัสผ่านของคุณ
-          </small>
+          
         </form>
       </div>
     );
+  const mayWriteAssets = canWrite(user, "assets");
   return (
     <div className="shell">
       <aside>
         <div className="brand">
-          <img src="/icon.svg" />
-          <div>
-            WatAssets<small>ระบบทะเบียนทรัพย์สินวัด</small>
-          </div>
+          บัญชีทรัพย์สินวัด
+          <small>{user.temple_name}</small>
         </div>
-        <div className="temple">
-          <Landmark size={22} />
-          <div>
-            {user.temple_name}
-            <small>พื้นที่ทำงานของวัด</small>
-          </div>
-        </div>
-        <small className="nav-label">จัดการทรัพย์สิน</small>
         <nav>
-          {nav.map(([name, Icon], i) => (
-            <button
-              key={name}
-              className={page === i ? "active" : ""}
-              onClick={() => openPage(i)}
-            >
-              <Icon size={19} />
-              {name}
-              {i === 1 && <span>{assets.length}</span>}
-            </button>
-          ))}
+          {groups.map(([title, items]) => {
+            const shown = items.filter(can);
+            return shown.length ? (
+              <div key={title}>
+                <small className="nav-label">{title}</small>
+                {shown.map((i) => (
+                  <button
+                    key={i}
+                    className={page === i ? "active" : ""}
+                    onClick={() => openPage(i)}
+                  >
+                    {nav[i][0]}
+                    {i === 1 && <span>{assets.length}</span>}
+                  </button>
+                ))}
+              </div>
+            ) : null;
+          })}
         </nav>
         <div className="sidebar-bottom">
-          <div className="avatar">{user.name[0]}</div>
           <div>
             {user.name}
-            <small>{user.role}</small>
+            <small>{roleLabels[user.role] || user.role}</small>
           </div>
           <button
-            aria-label="ออกจากระบบ"
             onClick={() =>
               void run(async () => {
                 await store.logout();
@@ -352,53 +353,39 @@ function App() {
               })
             }
           >
-            <LogOut size={18} />
+            ออกจากระบบ
           </button>
         </div>
       </aside>
       <div className="workspace">
         <header>
-          <span>
-            พื้นที่ทำงาน <ChevronRight size={14} /> {nav[page][0]}
-          </span>
-          <button
-            className={online ? "online" : "offline"}
-            onClick={() => void sync()}
-          >
-            {online ? <Cloud size={16} /> : <WifiOff size={16} />}{" "}
-            {syncing ? "กำลังซิงก์…" : online ? "เชื่อมต่อแล้ว" : "ออฟไลน์"}
-            {ops.length > 0 && ` · รอซิงก์ ${ops.length}`}
-          </button>
+          <span>{nav[page][0]}</span>
+          {canRead(user, "assets") && (
+            <button
+              className={online ? "online" : "offline"}
+              onClick={() => void sync()}
+            >
+              {syncing
+                ? "กำลังส่งข้อมูล..."
+                : online
+                  ? "เชื่อมต่ออินเทอร์เน็ตแล้ว"
+                  : "ไม่มีอินเทอร์เน็ต"}
+              {ops.length > 0 && ` (รอส่ง ${ops.length} รายการ)`}
+            </button>
+          )}
         </header>
         <main>
           <div className="page-heading">
-            <div>
-              <div className="eyebrow">WATASSETS / ASSET MANAGEMENT</div>
-              <h1>{nav[page][0]}</h1>
-              <p>
-                {page === 0
-                  ? "มองเห็นทรัพย์สินทุกชิ้น ดูแลได้อย่างทั่วถึง"
-                  : "จัดเก็บ ค้นหา และตรวจสอบข้อมูลทรัพย์สินของวัด"}
-              </p>
-            </div>
-            {writable(user.role) && (
+            <h1>{nav[page][0]}</h1>
+            {mayWriteAssets && page <= 1 && (
               <button className="primary" onClick={() => setEdit(null)}>
-                <Plus size={18} />
                 เพิ่มทรัพย์สิน
               </button>
             )}
           </div>
-          {message && (
-            <div role="alert" className="warning">
-              {message}
-              <button aria-label="ปิดข้อความ" onClick={() => setMessage("")}>
-                <X size={16} />
-              </button>
-            </div>
-          )}
           {ops.some((o) => o.conflict) && (
             <div className="warning">
-              พบข้อมูลขัดแย้ง กรุณาเลือกข้อมูลที่ต้องการเก็บ{" "}
+              ข้อมูลที่แก้ไขในเครื่องไม่ตรงกับของส่วนกลาง กรุณาเลือกว่าจะเก็บข้อมูลไหน{" "}
               {ops
                 .filter((o) => o.conflict)
                 .map((o) => (
@@ -410,89 +397,37 @@ function App() {
           )}
           {page === 0 && (
             <>
-              <section className="welcome">
-                <div>
-                  <span className="eyebrow">
-                    ทะเบียนที่เป็นปัจจุบัน เริ่มจากการดูแลทุกวัน
-                  </span>
-                  <h2>ทุกทรัพย์สิน มีที่มาและที่อยู่</h2>
-                  <p>
-                    บันทึกภาพ จัดหมวดหมู่ และตรวจนับได้ แม้ไม่มีอินเทอร์เน็ต
-                  </p>
-                  <button onClick={() => setPage(1)}>
-                    เปิดทะเบียนทรัพย์สิน <ChevronRight size={17} />
-                  </button>
-                </div>
-                <Landmark size={116} strokeWidth={0.7} />
-              </section>
               <div className="stats">
                 {[
-                  [
-                    "ทรัพย์สินในทะเบียน",
-                    assets.filter((a) => a.data.status !== "disposed").length,
-                    "รายการที่ยังไม่จำหน่าย",
-                  ],
-                  [
-                    "สังหาริมทรัพย์",
-                    assets.filter((a) => a.data.type === "movable").length,
-                    "พระพุทธรูป อุปกรณ์ และครุภัณฑ์",
-                  ],
-                  [
-                    "อสังหาริมทรัพย์",
-                    assets.filter((a) => a.data.type === "immovable").length,
-                    "ที่ดิน อาคาร และสิ่งปลูกสร้าง",
-                  ],
-                  [
-                    "ต้องตรวจสอบ",
-                    assets.filter(
-                      (a) =>
-                        a.data.status === "review" ||
-                        a.data.condition !== "good",
-                    ).length,
-                    "รอตรวจสอบ ชำรุด หรือสูญหาย",
-                  ],
-                ].map(([t, n, h], i) => (
+                  ["ทั้งหมด", assets.filter((a) => a.data.status !== "disposed").length],
+                  ["สังหาริมทรัพย์ที่เคลื่อนที่ได้", assets.filter((a) => a.data.type === "movable").length],
+                  ["สังหาริมทรัพย์ที่เคลื่อนที่ไม่ได้", assets.filter((a) => a.data.type === "fixed_movable").length],
+                  ["วัสดุ", assets.filter((a) => a.data.type === "supplies").length],
+                  ["อสังหาริมทรัพย์", assets.filter((a) => a.data.type === "immovable").length],
+                  ["รอซ่อมแซม", assets.filter((a) => a.data.status === "repair").length],
+                  ["จำหน่ายออกแล้ว", assets.filter((a) => a.data.status === "disposed").length],
+                ].map(([t, n]) => (
                   <article key={t}>
-                    <div className="stat-label">
-                      {t}
-                      {i === 3 ? (
-                        <AlertTriangle size={18} />
-                      ) : (
-                        <Package size={18} />
-                      )}
-                    </div>
-                    <strong>
-                      {n}
-                      <small> รายการ</small>
-                    </strong>
-                    <small>{h}</small>
+                    <span>{t}</span>
+                    <strong>{n}</strong>
                   </article>
                 ))}
               </div>
               <div className="two-col">
                 <section className="panel">
-                  <h3>ทรัพย์สินตามหมวดหมู่</h3>
-                  {cats.map((c) => {
-                    const count = assets.filter(
-                      (a) => a.data.category_id === c.id,
-                    ).length;
-                    return (
-                      <div className="bar-row" key={c.id}>
-                        <span>{c.data.name}</span>
-                        <strong>{count}</strong>
-                        <div>
-                          <i
-                            style={{
-                              width: `${(count / Math.max(1, assets.length)) * 100}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                  <h3>แยกตามหมวดหมู่</h3>
+                  <CategoryPie
+                    data={cats
+                      .map((c) => ({
+                        name: c.data.name + " (" + labels[c.data.type] + ")",
+                        value: assets.filter((a) => a.data.category_id === c.id)
+                          .length,
+                      }))
+                      .filter((d) => d.value > 0)}
+                  />
                 </section>
                 <section className="panel">
-                  <h3>สถานที่จัดเก็บ</h3>
+                  <h3>แยกตามสถานที่เก็บ</h3>
                   {locs
                     .filter((l) => !l.data.parent_id)
                     .map((l) => (
@@ -504,21 +439,17 @@ function App() {
                           setPage(1);
                         }}
                       >
-                        <MapPin size={20} />
-                        <span>
-                          {l.data.name}
-                          <small>
-                            {
-                              assets.filter((a) =>
-                                pathName(a.data.location_id).startsWith(
-                                  pathName(l.id),
-                                ),
-                              ).length
-                            }{" "}
-                            รายการ
-                          </small>
-                        </span>
-                        <ChevronRight size={18} />
+                        <span>{l.data.name}</span>
+                        <small>
+                          {
+                            assets.filter((a) =>
+                              pathName(a.data.location_id).startsWith(
+                                pathName(l.id),
+                              ),
+                            ).length
+                          }{" "}
+                          รายการ
+                        </small>
                       </button>
                     ))}
                 </section>
@@ -529,20 +460,18 @@ function App() {
             <section className="panel registry">
               <div className="section-heading">
                 <h3>
-                  {page === 0 ? "ทะเบียนทรัพย์สินล่าสุด" : "รายการทรัพย์สิน"}{" "}
+                  {page === 0 ? "รายการทรัพย์สินล่าสุด" : "รายการทรัพย์สิน"}{" "}
                   <small>{filtered.length} รายการ</small>
                 </h3>
-                <button onClick={download}>
-                  <FileDown size={16} />
-                  ส่งออกข้อมูล
-                </button>
+                {mayWriteAssets && (
+                  <button onClick={download}>ดาวน์โหลดข้อมูลทั้งหมด</button>
+                )}
               </div>
               <div className="filters">
                 <div className="search">
-                  <Search size={18} />
                   <input
                     aria-label="ค้นหาทรัพย์สิน"
-                    placeholder="ค้นหาชื่อ รหัส หมวดหมู่ หรือสถานที่…"
+                    placeholder="ค้นหาจากชื่อ ลำดับที่ หมวดหมู่ หรือสถานที่"
                     value={query}
                     onChange={(e) => {
                       setQuery(e.target.value);
@@ -559,8 +488,10 @@ function App() {
                   }}
                 >
                   <option value="">ทุกประเภท</option>
-                  <option value="movable">สังหาริมทรัพย์</option>
-                  <option value="immovable">อสังหาริมทรัพย์</option>
+                  <option value="movable">{labels.movable}</option>
+                  <option value="fixed_movable">{labels.fixed_movable}</option>
+                  <option value="supplies">{labels.supplies}</option>
+                  <option value="immovable">{labels.immovable}</option>
                 </select>
                 <select
                   aria-label="หมวดหมู่"
@@ -601,7 +532,7 @@ function App() {
                   }}
                 >
                   <option value="">ทุกสถานะ</option>
-                  {["active", "review", "disposed", "damaged", "missing"].map(
+                  {["active", "repair", "disposed"].map(
                     (s) => (
                       <option key={s} value={s}>
                         {labels[s]}
@@ -610,8 +541,8 @@ function App() {
                   )}
                 </select>
               </div>
-              <div className="table-options">
-                <label>
+              <div className="toolbar">
+                <label className="check">
                   <input
                     type="checkbox"
                     checked={showValue}
@@ -619,13 +550,13 @@ function App() {
                   />
                   แสดงมูลค่า
                 </label>
-                <label>
-                  เรียงตาม{" "}
+                <label className="inline">
+                  เรียงตาม
                   <select
                     value={sort}
                     onChange={(e) => setSort(e.target.value)}
                   >
-                    <option value="code">รหัส</option>
+                    <option value="code">ลำดับที่</option>
                     <option value="name">ชื่อ</option>
                     <option value="location">สถานที่</option>
                   </select>
@@ -658,7 +589,7 @@ function App() {
                         />
                       </th>
                       <th>รูปภาพ</th>
-                      <th>รหัส / ชื่อทรัพย์สิน</th>
+                      <th>ลำดับที่ / ชื่อทรัพย์สิน</th>
                       <th>หมวดหมู่</th>
                       <th>จำนวน</th>
                       <th>สถานที่จัดเก็บ</th>
@@ -704,27 +635,14 @@ function App() {
                           {a.data.quantity} <small>{a.data.unit}</small>
                         </td>
                         <td>
-                          <span className="location-cell">
-                            <MapPin size={14} />
-                            {pathName(a.data.location_id)}
-                          </span>
+                          {pathName(a.data.location_id)}
                         </td>
                         <td>
-                          <span
-                            className={
-                              "badge " +
-                              (a.data.condition === "good"
-                                ? a.data.status
-                                : "review")
-                            }
-                          >
-                            {
-                              labels[
-                                a.data.condition === "good"
-                                  ? a.data.status
-                                  : a.data.condition
-                              ]
-                            }
+                          <span className={"badge " + a.data.status}>
+                            {labels[a.data.status]}
+                            {a.data.status === "disposed" &&
+                              a.data.disposal_reason &&
+                              " (" + labels[a.data.disposal_reason] + ")"}
                           </span>
                           {ops.some((o) => o.entity_id === a.id) && (
                             <small className="pending">รอซิงก์</small>
@@ -740,13 +658,12 @@ function App() {
                         )}
                         <td>
                           <button
-                            aria-label="ดูรายละเอียด"
                             onClick={() => {
                               setDetail(a);
                               setHistory(null);
                             }}
                           >
-                            <ChevronRight size={18} />
+                            ดูรายละเอียด
                           </button>
                         </td>
                       </tr>
@@ -755,15 +672,14 @@ function App() {
                 </table>
                 {!filtered.length && (
                   <div className="empty">
-                    <Package />
-                    <h3>ยังไม่มีรายการที่ตรงกับการค้นหา</h3>
-                    <p>ลองเปลี่ยนตัวกรอง หรือเพิ่มทรัพย์สินรายการแรก</p>
+                    <h3>ไม่พบรายการที่ค้นหา</h3>
+                    
                   </div>
                 )}
               </div>
               <div className="pagination">
                 <small>
-                  แสดง {Math.min(filtered.length, (pg - 1) * 10 + 1)}–
+                  แสดง {Math.min(filtered.length, (pg - 1) * 10 + 1)}-
                   {Math.min(pg * 10, filtered.length)} จาก {filtered.length}{" "}
                   รายการ
                 </small>
@@ -784,9 +700,13 @@ function App() {
             <Taxonomy
               kind={page === 3 ? "category" : "location"}
               rows={page === 3 ? cats : locs}
-              canEdit={admin(user.role)}
+              canEdit={admin(user)}
               save={save}
               run={run}
+              remove={async (id: string) => {
+                await store.api("/records/" + id, { method: "DELETE" });
+                await sync();
+              }}
               pathName={pathName}
               assets={assets}
               onLocation={(id: string) => {
@@ -801,7 +721,7 @@ function App() {
               sessions={data.filter((r) => r.kind === "inventory")}
               save={save}
               run={run}
-              canEdit={writable(user.role)}
+              canEdit={mayWriteAssets}
             />
           )}
           {page === 6 && (
@@ -822,21 +742,19 @@ function App() {
                     );
                   }}
                 >
-                  <ArrowRightLeft size={18} />
-                  {a.data.code} — {a.data.name}
-                  <ChevronRight size={18} />
+                  {a.data.code} {a.data.name}
                 </button>
               ))}
             </section>
           )}
           {page === 7 && (
-            <React.Suspense fallback={<p>กำลังเปิดระบบรายงาน…</p>}>
+            <React.Suspense fallback={<p>กำลังเปิดระบบรายงาน...</p>}>
               <Reports
                 records={data}
                 temple={user.temple_name}
                 locationName={pathName}
                 photos={pictures}
-                canEdit={writable(user.role)}
+                canEdit={mayWriteAssets}
                 onChange={async () => {
                   await refresh();
                   void sync();
@@ -847,56 +765,106 @@ function App() {
           {page === 8 && (
             <section className="panel">
               <h3>ผู้ใช้งานและสิทธิ์</h3>
-              {admin(user.role) ? (
+              {admin(user) ? (
                 <>
+                  <div className="form-actions">
+                    <button className="primary" onClick={() => setMemberOpen(true)}>
+                      เพิ่มผู้ใช้
+                    </button>
+                  </div>
+                  {memberOpen && (
+                    <Modal title="เพิ่มผู้ใช้" narrow onClose={() => setMemberOpen(false)}>
                   <form
-                    className="member-form"
+                    
                     onSubmit={(e) => {
                       e.preventDefault();
                       const form = e.currentTarget;
-                      const d = Object.fromEntries(new FormData(form));
+                      const f = new FormData(form);
+                      const d = {
+                        name: String(f.get("name")),
+                        email: String(f.get("email")),
+                        password: String(f.get("password")),
+                        role: String(f.get("role")),
+                        modules: f.getAll("modules").map(String),
+                        signer: String(f.get("signer") || "") || null,
+                      };
                       void run(async () => {
                         await store.api("/members", {
                           method: "POST",
                           body: JSON.stringify(d),
                         });
                         setMembers(await store.api("/members"));
-                        form.reset();
-                      });
+                      }).then((ok) => ok && setMemberOpen(false));
                     }}
                   >
-                    <input
-                      name="name"
-                      aria-label="ชื่อผู้ใช้"
-                      placeholder="ชื่อผู้ใช้"
-                      required
-                    />
-                    <input
-                      name="email"
-                      type="email"
-                      aria-label="อีเมล"
-                      placeholder="อีเมล"
-                      required
-                    />
-                    <input
-                      name="password"
-                      type="password"
-                      aria-label="รหัสผ่านเริ่มต้น"
-                      placeholder="รหัสผ่านอย่างน้อย 12 ตัวอักษร"
-                      minLength={12}
-                      required
-                    />
+                    <label>
+                      ชื่อผู้ใช้
+                      <input name="name" required autoFocus />
+                    </label>
+                    <label>
+                      อีเมล
+                      <input name="email" type="email" required />
+                    </label>
+                    <label>
+                      รหัสผ่านเริ่มต้น (อย่างน้อย 12 ตัวอักษร)
+                      <input
+                        name="password"
+                        type="password"
+                        minLength={12}
+                        required
+                        autoComplete="new-password"
+                      />
+                    </label>
+                    <label>
+                      สิทธิ์
                     <select name="role">
-                      <option value="staff">เจ้าหน้าที่บันทึก</option>
-                      <option value="manager">ไวยาวัจกร</option>
-                      <option value="approver">เจ้าอาวาส / ผู้อนุมัติ</option>
-                      <option value="viewer">
-                        ผู้ตรวจสอบ / อ่านอย่างเดียว
+                      <option value="editor">
+                        ผู้บันทึกข้อมูล
                       </option>
-                      <option value="temple_admin">ผู้ดูแลวัด</option>
+                      <option value="viewer">
+                        ดูได้ทั้ง 3 ระบบ
+                      </option>
+                      <option value="guest">
+                        รหัสกลาง ดูได้บางระบบ
+                      </option>
+                      <option value="abbot">เจ้าอาวาส</option>
+                      <option value="temple_admin">ผู้ดูแลระบบ (Admin)</option>
                     </select>
-                    <button className="primary">เพิ่มผู้ใช้</button>
+                    </label>
+                    <fieldset>
+                      <legend>ระบบที่ใช้ได้</legend>
+                      {moduleList.map((m) => (
+                        <label key={m} className="check">
+                          <input
+                            type="checkbox"
+                            name="modules"
+                            value={m}
+                            defaultChecked
+                          />
+                          {moduleLabels[m]}
+                        </label>
+                      ))}
+                    </fieldset>
+                    <label>
+                      ผู้ลงนามการเงิน
+                    <select name="signer">
+                      <option value="">ไม่ใช่ผู้ลงนามการเงิน</option>
+                      <option value="treasurer">ลงนามในฐานะไวยาวัจกร</option>
+                      <option value="delegate">
+                        ลงนามในฐานะผู้ที่เจ้าอาวาสมอบหมาย
+                      </option>
+                    </select>
+                    </label>
+                    <div className="form-actions">
+                      <button type="button" onClick={() => setMemberOpen(false)}>
+                        ยกเลิก
+                      </button>
+                      <button className="primary">เพิ่มผู้ใช้</button>
+                    </div>
                   </form>
+                    </Modal>
+                  )}
+                  
                   {members.map((m) => (
                     <div className="location-row" key={m.id}>
                       <span>
@@ -904,7 +872,16 @@ function App() {
                         <small>{m.email}</small>
                       </span>
                       <span>
-                        {m.role} · {m.active ? "ใช้งาน" : "เพิกถอนแล้ว"}
+                        {roleLabels[m.role] || m.role}
+                        {["editor", "guest"].includes(m.role) &&
+                          ": " +
+                            (m.modules || [])
+                              .map((x: string) => moduleLabels[x])
+                              .join(", ")}
+                        {m.signer === "treasurer" && " (ลงนามเป็นไวยาวัจกร)"}
+                        {m.signer === "delegate" && " (ลงนามเป็นผู้รับมอบหมาย)"}
+                        {" - "}
+                        {m.active ? "ใช้งานอยู่" : "ยกเลิกสิทธิ์แล้ว"}
                       </span>
                       {m.id !== user.id && m.active && (
                         <button
@@ -917,54 +894,71 @@ function App() {
                             })
                           }
                         >
-                          เพิกถอนสิทธิ์
+                          ยกเลิกสิทธิ์
                         </button>
                       )}
                     </div>
                   ))}
                 </>
-              ) : (
-                <p>เฉพาะผู้ดูแลวัดสามารถจัดการผู้ใช้ได้</p>
-              )}
+              ) : null}
             </section>
           )}
           {page === 9 && (
             <section className="panel">
-              <h3>อุปกรณ์และการซิงก์</h3>
-              <p>
-                ข้อมูลในเครื่องเข้ารหัส AES-GCM ปลดล็อกด้วยรหัสผ่าน
-                การเข้าถึงออฟไลน์มีอายุ 8 ชั่วโมงหลังตรวจสอบสิทธิ์กับเซิร์ฟเวอร์
-              </p>
-              <p>
-                รายการที่บันทึกออฟไลน์จะปรากฏให้ผู้อื่นเห็นหลังซิงก์สำเร็จเท่านั้น
-              </p>
-              <button className="primary" onClick={() => void sync()}>
-                <RefreshCw size={18} />
-                ซิงก์ตอนนี้
-              </button>
-              {ops.map((o) => (
-                <div className="location-row" key={o.id}>
-                  <span>
-                    {o.data.name || o.entity_id}
-                    <small>{o.error || "รอส่งข้อมูล"}</small>
-                  </span>
-                  <span>รุ่นฐาน {o.base_revision}</span>
-                </div>
-              ))}
-              <p>
-                รูปภาพรอซิงก์:{" "}
-                {pictures.filter((p) => p.status !== "synced").length} รูป
-              </p>
-              <small>
-                เครื่องสูญหาย: ให้ผู้ดูแลเพิกถอนสิทธิ์และยกเลิกเซสชัน
-                อุปกรณ์ที่ขาดการเชื่อมต่อจะทราบการเพิกถอนเมื่อเชื่อมต่ออีกครั้งหรือหมดอายุออฟไลน์
-              </small>
+              <h3>ตั้งค่าและส่งข้อมูล</h3>
+              {canRead(user, "assets") && (
+                <>
+                  
+                  <button className="primary" onClick={() => void sync()}>
+                    ส่งข้อมูลตอนนี้
+                  </button>
+                  {ops.map((o) => (
+                    <div className="location-row" key={o.id}>
+                      <span>
+                        {o.data.name || o.entity_id}
+                        <small>{o.error || "รอส่งข้อมูล"}</small>
+                      </span>
+                    </div>
+                  ))}
+                  <p>
+                    รูปภาพที่ยังไม่ได้ส่ง:{" "}
+                    {pictures.filter((p) => p.status !== "synced").length} รูป
+                  </p>
+                </>
+              )}
+              {admin(user) && (
+                <>
+                  <h3>รายการตั้งต้นของวัด</h3>
+                  
+                  <button
+                    onClick={() =>
+                      void run(async () => {
+                        const r = await store.api("/defaults", {
+                          method: "POST",
+                        });
+                        setMessage("เพิ่มรายการใหม่ " + r.added + " รายการ");
+                        await sync();
+                      })
+                    }
+                  >
+                    เพิ่มหมวดหมู่และสถานที่ตั้งต้น
+                  </button>
+                </>
+              )}
+              
             </section>
           )}
-          <footer>
-            WatAssets · ระบบทะเบียนทรัพย์สินวัด{" "}
-            <span>ข้อมูลสาธิตแสดงด้วยรหัส DEMO</span>
-          </footer>
+          {page === 10 && (
+            <React.Suspense fallback={<p>กำลังเปิดหน้าบัญชี...</p>}>
+              <Finance user={user} />
+            </React.Suspense>
+          )}
+          {page === 11 && (
+            <React.Suspense fallback={<p>กำลังเปิดหน้าเอกสาร...</p>}>
+              <Documents user={user} />
+            </React.Suspense>
+          )}
+          <footer>ระบบบัญชีทรัพย์สินวัด</footer>
         </main>
       </div>
       {edit !== undefined && (
@@ -973,6 +967,14 @@ function App() {
           cats={cats}
           locs={locs}
           pathName={pathName}
+          user={user}
+          nextCode={String(
+            assets.reduce(
+              (m, a) =>
+                Math.max(m, /^\d+$/.test(a.data.code) ? Number(a.data.code) : 0),
+              0,
+            ) + 1,
+          )}
           onClose={() => setEdit(undefined)}
           onSave={async (d, files, reason) => {
             const row = await store.save(
@@ -996,12 +998,11 @@ function App() {
               aria-label="ปิด"
               onClick={() => setDetail(null)}
             >
-              <X />
+              ปิด
             </button>
-            <div className="eyebrow">รายละเอียดทรัพย์สิน</div>
             <h2>{detail.data.name}</h2>
             <p>
-              {detail.data.code} · รุ่น {detail.revision}
+              ลำดับที่ {detail.data.code} (แก้ไขแล้ว {detail.revision - 1} ครั้ง)
             </p>
             <div className="gallery">
               {pictures
@@ -1010,9 +1011,9 @@ function App() {
                   <figure key={p.id}>
                     <img src={p.data} />
                     <figcaption>
-                      {p.caption || "ภาพทรัพย์สิน"} · {labels[p.status]}
+                      {p.caption || "ภาพทรัพย์สิน"}   {labels[p.status]}
                     </figcaption>
-                    {writable(user.role) && (
+                    {mayWriteAssets && (
                       <button
                         onClick={() =>
                           void run(async () => {
@@ -1043,7 +1044,6 @@ function App() {
                 ))}
               {!pictures.some((p) => p.asset_id === detail.id) && (
                 <div className="empty">
-                  <Camera />
                   <p>ยังไม่มีภาพถ่าย</p>
                 </div>
               )}
@@ -1052,6 +1052,23 @@ function App() {
               {[
                 ["ประเภท", labels[detail.data.type]],
                 ["หมวดหมู่", catName(detail.data.category_id)],
+                ["ขนาด", labels[detail.data.size || "small"]],
+                [
+                  "สถานะ",
+                  labels[detail.data.status] +
+                    (detail.data.status === "disposed" &&
+                    detail.data.disposal_reason
+                      ? " (" + labels[detail.data.disposal_reason] + ")"
+                      : ""),
+                ],
+                ...(mayWriteAssets
+                  ? [
+                      [
+                        "แสดงในแบบฟอร์มสำนักพุทธ",
+                        detail.data.show_in_form === false ? "ไม่แสดง" : "แสดง",
+                      ],
+                    ]
+                  : []),
                 ["สถานที่", pathName(detail.data.location_id)],
                 ["จำนวน", detail.data.quantity + " " + detail.data.unit],
                 [
@@ -1075,11 +1092,11 @@ function App() {
               ].map(([k, v]) => (
                 <React.Fragment key={k}>
                   <dt>{k}</dt>
-                  <dd>{v || "—"}</dd>
+                  <dd>{v || "-"}</dd>
                 </React.Fragment>
               ))}
             </dl>
-            {writable(user.role) && (
+            {mayWriteAssets && (
               <>
                 <button
                   className="primary"
@@ -1098,23 +1115,20 @@ function App() {
                     maxLength={500}
                   />
                 </label>
-                <label className="upload">
-                  เพิ่มภาพถ่าย
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    multiple
-                    onChange={(e) =>
-                      void run(async () => {
-                        for (const f of Array.from(e.target.files || []))
-                          await store.addPhoto(detail.id, f, caption);
-                        await refresh();
-                        void sync();
-                      })
-                    }
-                  />
-                </label>
+                <FileDrop
+                  instant
+                  multiple
+                  accept="image/*"
+                  label="ลากรูปภาพมาวางที่นี่"
+                  onFiles={(list) =>
+                    void run(async () => {
+                      for (const f of list)
+                        await store.addPhoto(detail.id, f, caption);
+                      await refresh();
+                      void sync();
+                    })
+                  }
+                />
               </>
             )}
             <h3>เอกสารประกอบ</h3>
@@ -1125,26 +1139,23 @@ function App() {
                   <a href={d.data} download={d.name}>
                     {d.name}
                   </a>{" "}
-                  · {labels[d.status]}
+                    {labels[d.status]}
                 </p>
               ))}
-            {writable(user.role) && (
-              <label className="upload">
-                แนบ PDF (ไม่เกิน 15 MB)
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  multiple
-                  onChange={(e) =>
-                    void run(async () => {
-                      for (const f of Array.from(e.target.files || []))
-                        await store.addDocument(detail.id, f);
-                      await refresh();
-                      void sync();
-                    })
-                  }
-                />
-              </label>
+            {mayWriteAssets && (
+              <FileDrop
+                instant
+                multiple
+                accept="application/pdf"
+                label="ลากไฟล์ PDF มาวางที่นี่ (ไม่เกิน 15 MB)"
+                onFiles={(list) =>
+                  void run(async () => {
+                    for (const f of list) await store.addDocument(detail.id, f);
+                    await refresh();
+                    void sync();
+                  })
+                }
+              />
             )}
             <button
               onClick={() =>
@@ -1160,10 +1171,10 @@ function App() {
                 <h3>ประวัติการย้าย</h3>
                 {history.transfers.map((t: any) => (
                   <p key={t.id}>
-                    {pathName(t.from_location)} → {pathName(t.to_location)}
+                    {pathName(t.from_location)} ไปยัง {pathName(t.to_location)}
                     <br />
                     <small>
-                      {date(t.created_at)} · {t.reason}
+                      {date(t.created_at)}   {t.reason}
                     </small>
                   </p>
                 ))}
@@ -1171,7 +1182,7 @@ function App() {
                 {history.audit.map((a: any) => (
                   <details key={a.id}>
                     <summary>
-                      {date(a.created_at)} · {a.operator} · {a.action}
+                      {date(a.created_at)}   {a.operator}   {a.action}
                     </summary>
                     <pre>
                       {JSON.stringify(
@@ -1212,8 +1223,7 @@ function Photo({ asset, photos }: { asset: RecordRow; photos: any[] }) {
     <img className="thumb" src={p.data} alt={asset.data.name} />
   ) : (
     <div className="placeholder">
-      <Package size={22} />
-      <small>{asset.data.code.startsWith("DEMO") ? "สาธิต" : "ไม่มีรูป"}</small>
+      <small>ไม่มีรูป</small>
     </div>
   );
 }
@@ -1222,6 +1232,8 @@ function AssetForm({
   cats,
   locs,
   pathName,
+  nextCode,
+  user,
   onClose,
   onSave,
 }: {
@@ -1229,75 +1241,86 @@ function AssetForm({
   cats: RecordRow[];
   locs: RecordRow[];
   pathName: (id: string) => string;
+  nextCode: string;
+  user: any;
   onClose: () => void;
   onSave: (d: any, f: File[], r: string) => Promise<void>;
 }) {
   const [d, setD] = useState<any>(
-      old?.data || {
-        code: "WA-" + crypto.randomUUID().slice(0, 8).toUpperCase(),
-        name: "",
-        type: "movable",
-        category_id: "",
-        location_id: "",
-        quantity: 1,
-        unit: "ชิ้น",
-        value: null,
-        acquisition_date: null,
-        acquisition_method: "donated",
-        source: "",
-        description: "",
-        custodian: "",
-        condition: "good",
-        status: "active",
-        notes: "",
-        official: {},
-        metadata: {},
-      },
+      old
+        ? { show_in_form: true, size: "small", ...old.data }
+        : {
+            code: nextCode,
+            name: "",
+            type: "movable",
+            category_id: "",
+            location_id: "",
+            quantity: 1,
+            unit: "ชิ้น",
+            value: null,
+            acquisition_date: null,
+            acquisition_method: "donated",
+            source: "",
+            description: "",
+            custodian: "",
+            size: "small",
+            condition: "good",
+            status: "active",
+            disposal_reason: null,
+            disposal_date: null,
+            show_in_form: true,
+            notes: "",
+            official: {},
+            metadata: {},
+          },
     ),
+    [qty, setQty] = useState(old && old.data.quantity !== 1 ? String(old.data.quantity) : ""),
     [files, setFiles] = useState<File[]>([]),
     [reason, setReason] = useState(""),
+    [unlocked, setUnlocked] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const field = (k: string, label: string, type = "text") => (
+  const set = (k: string, v: any) => setD({ ...d, [k]: v });
+  const text = (k: string, label: string, type = "text", required = false) => (
     <label>
       {label}
       <input
         type={type}
-        required={["code", "name", "quantity", "unit"].includes(k)}
-        min={k === "quantity" ? "0.001" : k === "value" ? "0" : undefined}
+        required={required}
+        min={type === "number" ? "0" : undefined}
         step="any"
         value={d[k] ?? ""}
         onChange={(e) =>
-          setD({
-            ...d,
-            [k]:
-              type === "number"
-                ? e.target.value === ""
-                  ? null
-                  : Number(e.target.value)
-                : type === "date"
-                  ? e.target.value || null
-                  : e.target.value,
-          })
+          set(
+            k,
+            type === "number"
+              ? e.target.value === ""
+                ? null
+                : Number(e.target.value)
+              : type === "date"
+                ? e.target.value || null
+                : e.target.value,
+          )
         }
       />
     </label>
   );
+  const canDispose = isAbbot(user);
+  const locked = !!old && !unlocked;
   return (
     <div className="overlay">
       <section className="modal">
         <button className="close" aria-label="ปิด" onClick={onClose}>
-          <X />
+          ปิด
         </button>
-        <div className="eyebrow">ASSET REGISTRATION</div>
         <h2>{old ? "แก้ไขข้อมูลทรัพย์สิน" : "เพิ่มทรัพย์สินใหม่"}</h2>
-        <p>บันทึกลงอุปกรณ์ก่อน แล้วซิงก์เข้าสู่ทะเบียนกลาง</p>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
             try {
-              await onSave(d, files, reason);
+              const n = qty.trim() === "" ? 1 : Number(qty);
+              await onSave({ ...d, quantity: n }, files, reason);
             } catch (e: any) {
               setError(e.message);
             } finally {
@@ -1306,8 +1329,8 @@ function AssetForm({
           }}
         >
           <div className="form-grid">
-            {field("code", "รหัสทรัพย์สิน *")}
-            {field("name", "ชื่อทรัพย์สิน *")}
+            {text("code", "ลำดับที่", "text", true)}
+            {text("name", "ชื่อทรัพย์สิน", "text", true)}
             <label>
               ประเภท
               <select
@@ -1316,19 +1339,21 @@ function AssetForm({
                   setD({ ...d, type: e.target.value, category_id: "" })
                 }
               >
-                {["movable", "immovable"].map((t) => (
-                  <option key={t} value={t}>
-                    {labels[t]}
-                  </option>
-                ))}
+                {["movable", "fixed_movable", "supplies", "immovable"].map(
+                  (t) => (
+                    <option key={t} value={t}>
+                      {labels[t]}
+                    </option>
+                  ),
+                )}
               </select>
             </label>
             <label>
-              หมวดหมู่ *
+              หมวดหมู่
               <select
                 required
                 value={d.category_id}
-                onChange={(e) => setD({ ...d, category_id: e.target.value })}
+                onChange={(e) => set("category_id", e.target.value)}
               >
                 <option value="">เลือกหมวดหมู่</option>
                 {cats
@@ -1341,11 +1366,11 @@ function AssetForm({
               </select>
             </label>
             <label>
-              สถานที่จัดเก็บ *
+              สถานที่จัดเก็บ
               <select
                 required
                 value={d.location_id}
-                onChange={(e) => setD({ ...d, location_id: e.target.value })}
+                onChange={(e) => set("location_id", e.target.value)}
               >
                 <option value="">เลือกสถานที่</option>
                 {locs
@@ -1357,50 +1382,90 @@ function AssetForm({
                   ))}
               </select>
             </label>
-            {field("custodian", "ผู้รับผิดชอบ")}
-            {field("quantity", "จำนวน *", "number")}
-            {field("unit", "หน่วย *")}
-            {field("value", "มูลค่าต่อหน่วย (เว้นว่างหากไม่ทราบ)", "number")}
-            {field("acquisition_date", "วันที่ได้มา (ค.ศ. ในช่องกรอก)", "date")}
             <label>
-              วิธีได้มา
-              <select
-                value={d.acquisition_method}
-                onChange={(e) =>
-                  setD({ ...d, acquisition_method: e.target.value })
-                }
-              >
-                {["donated", "purchased", "transferred", "other"].map((t) => (
-                  <option key={t} value={t}>
-                    {labels[t]}
+              ขนาดของสิ่งของ
+              <select value={d.size} onChange={(e) => set("size", e.target.value)}>
+                {sizes.map((s) => (
+                  <option key={s} value={s}>
+                    {labels[s]}
                   </option>
                 ))}
               </select>
             </label>
-            {field("source", "ผู้บริจาค / แหล่งที่มา")}
             <label>
-              สภาพ
-              <select
-                value={d.condition}
-                onChange={(e) => setD({ ...d, condition: e.target.value })}
-              >
-                {["good", "damaged", "missing", "unusable"].map((t) => (
-                  <option key={t} value={t}>
-                    {labels[t]}
-                  </option>
-                ))}
-              </select>
+              จำนวน
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+              />
             </label>
+            {text("unit", "หน่วยนับ")}
             <label>
               สถานะ
               <select
                 value={d.status}
-                onChange={(e) => setD({ ...d, status: e.target.value })}
+                onChange={(e) => set("status", e.target.value)}
               >
                 <option value="active">ใช้งานอยู่</option>
-                <option value="review">รอตรวจสอบ</option>
+                <option value="repair">รอซ่อมแซม</option>
+                {(canDispose || d.status === "disposed") && (
+                  <option value="disposed" disabled={!canDispose}>
+                    จำหน่ายออก
+                  </option>
+                )}
               </select>
             </label>
+            {d.status === "disposed" && (
+              <>
+                <label>
+                  เหตุที่จำหน่ายออก
+                  <select
+                    required
+                    value={d.disposal_reason || ""}
+                    disabled={!canDispose}
+                    onChange={(e) => set("disposal_reason", e.target.value || null)}
+                  >
+                    <option value="">เลือกเหตุ</option>
+                    <option value="unusable">ไม่สามารถใช้งานได้</option>
+                    <option value="lost">สูญหาย</option>
+                  </select>
+                </label>
+                {text("disposal_date", "วันที่จำหน่ายออก", "date")}
+              </>
+            )}
+            <fieldset>
+              <legend>การได้ทรัพย์สินมาเป็นของวัด</legend>
+              {["donated", "purchased"].map((m) => (
+                <label key={m} className="check">
+                  <input
+                    type="radio"
+                    name="method"
+                    checked={d.acquisition_method === m}
+                    onChange={() =>
+                      setD({
+                        ...d,
+                        acquisition_method: m,
+                        value: m === "donated" ? null : d.value,
+                      })
+                    }
+                  />
+                  {m === "donated" ? "รับบริจาค/ผู้ถวาย" : "โดยซื้อ"}
+                </label>
+              ))}
+              {!["donated", "purchased"].includes(d.acquisition_method) && (
+                <small>
+                  ข้อมูลเดิมระบุว่า: {labels[d.acquisition_method]}
+                </small>
+              )}
+            </fieldset>
+            {d.acquisition_method === "donated"
+              ? text("source", "ชื่อผู้ถวาย/ผู้บริจาค")
+              : text("value", "ราคาต่อหน่วย (บาท)", "number")}
+            {text("acquisition_date", "วันที่ได้มา", "date")}
+            {text("custodian", "ผู้ดูแลรับผิดชอบ")}
             {(cats.find((c) => c.id === d.category_id)?.data.fields || []).map(
               (f: string) => (
                 <label key={f}>
@@ -1408,10 +1473,7 @@ function AssetForm({
                   <input
                     value={d.metadata[f] || ""}
                     onChange={(e) =>
-                      setD({
-                        ...d,
-                        metadata: { ...d.metadata, [f]: e.target.value },
-                      })
+                      set("metadata", { ...d.metadata, [f]: e.target.value })
                     }
                   />
                 </label>
@@ -1422,19 +1484,19 @@ function AssetForm({
             รายละเอียด
             <textarea
               value={d.description}
-              onChange={(e) => setD({ ...d, description: e.target.value })}
+              onChange={(e) => set("description", e.target.value)}
             />
           </label>
           <label>
             หมายเหตุ
             <textarea
               value={d.notes}
-              onChange={(e) => setD({ ...d, notes: e.target.value })}
+              onChange={(e) => set("notes", e.target.value)}
             />
           </label>
           {old && old.data.location_id !== d.location_id && (
             <label>
-              เหตุผลการย้าย * (ไม่ใช่การโอนกรรมสิทธิ์)
+              เหตุผลที่ย้ายสถานที่
               <input
                 required
                 value={reason}
@@ -1442,14 +1504,41 @@ function AssetForm({
               />
             </label>
           )}
+          <fieldset className="print-flag">
+            <legend>การแสดงในแบบฟอร์มของสำนักพุทธ</legend>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={d.show_in_form !== false}
+                disabled={locked}
+                onChange={(e) => set("show_in_form", e.target.checked)}
+              />
+              แสดงรายการนี้เมื่อสั่งพิมพ์ตามแบบฟอร์ม
+            </label>
+            {locked && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (
+                    await confirmDialog(
+                      "ต้องการเปลี่ยนการแสดงรายการนี้ในแบบฟอร์มของสำนักพุทธหรือไม่?",
+                    )
+                  )
+                    setUnlocked(true);
+                }}
+              >
+                เปลี่ยนการแสดงผลในแบบฟอร์ม
+              </button>
+            )}
+          </fieldset>
           <details>
             <summary>ข้อมูลสำหรับทะเบียนทางการ</summary>
             <div className="form-grid">
               {[
                 ["registration_number", "เลขที่ลงทะเบียน"],
-                ["registration_date", "วันที่ลงทะเบียน (ค.ศ.)"],
-                ["title_document", "หนังสือสำคัญ"],
-                ["property_location", "ที่ตั้งทรัพย์สิน"],
+                ["registration_date", "วันที่ลงทะเบียน"],
+                ["title_document", "หนังสือสำคัญแสดงกรรมสิทธิ์"],
+                ["property_location", "ที่ตั้งทรัพย์สิน (ตำบล อำเภอ จังหวัด)"],
                 ["area", "เนื้อที่"],
               ].map(([k, l]) => (
                 <label key={k}>
@@ -1458,37 +1547,26 @@ function AssetForm({
                     type={k === "registration_date" ? "date" : "text"}
                     value={d.official[k] || ""}
                     onChange={(e) =>
-                      setD({
-                        ...d,
-                        official: { ...d.official, [k]: e.target.value },
-                      })
+                      set("official", { ...d.official, [k]: e.target.value })
                     }
                   />
                 </label>
               ))}
             </div>
           </details>
-          <label className="upload">
-            <Camera />
-            ถ่ายหรือเลือกภาพถ่าย ({files.length} รูป)
-            <input
-              type="file"
-              multiple
-              accept="image/*"
-              capture="environment"
-              onChange={(e) =>
-                setFiles([...files, ...Array.from(e.target.files || [])])
-              }
-            />
-            <small>ภาพจะย่อขนาดและเก็บแบบเข้ารหัสในเครื่อง</small>
-          </label>
+          <FileDrop
+            multiple
+            accept="image/*"
+            label="ลากรูปภาพของสิ่งของมาวางที่นี่"
+            onFiles={(l) => setFiles(l)}
+          />
           {error && <p className="warning">{error}</p>}
           <div className="form-actions">
             <button type="button" onClick={onClose}>
               ยกเลิก
             </button>
             <button className="primary" disabled={busy}>
-              {busy ? "กำลังบันทึก…" : "บันทึกทรัพย์สิน"}
+              {busy ? "กำลังบันทึก..." : "บันทึก"}
             </button>
           </div>
         </form>
@@ -1502,113 +1580,178 @@ function Taxonomy({
   canEdit,
   save,
   run,
+  remove,
   pathName,
   assets,
   onLocation,
 }: any) {
+  // edit: null = closed, "new" = add form, a record = edit form
   const [edit, setEdit] = useState<any>(null);
+  const noun = kind === "category" ? "หมวดหมู่" : "สถานที่เก็บ";
+  const ask = async (r: any) => {
+    const name = kind === "location" ? pathName(r.id) : r.data.name;
+    const ok = await Swal.fire({
+      title: "ลบ" + noun + "นี้ใช่หรือไม่?",
+      text: name,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "ลบ",
+      cancelButtonText: "ยกเลิก",
+      confirmButtonColor: "#dc2626",
+      cancelButtonColor: "#64748b",
+      reverseButtons: true,
+      focusCancel: true,
+    });
+    if (ok.isConfirmed)
+      void run(async () => {
+        await remove(r.id);
+        await Swal.fire({
+          title: "ลบแล้ว",
+          icon: "success",
+          timer: 1200,
+          showConfirmButton: false,
+        });
+      });
+  };
   return (
     <section className="panel">
-      <h3>
-        {kind === "category"
-          ? "หมวดหมู่ที่ปรับได้ตามการใช้งาน"
-          : "โครงสร้างสถานที่จัดเก็บ"}
-      </h3>
-      {canEdit && (
-        <form
-          key={edit?.id || "new"}
-          className="member-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = e.currentTarget,
-              f = new FormData(form);
-            void run(async () => {
-              await save(
-                kind,
-                {
-                  name: String(f.get("name")),
-                  parent_id: f.get("parent_id") || null,
-                  active: f.get("active") === "on",
-                  ...(kind === "category"
-                    ? {
-                        type: f.get("type"),
-                        fields: String(f.get("fields"))
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      }
-                    : {}),
-                },
-                edit || undefined,
-              );
-              setEdit(null);
-              form.reset();
-            });
-          }}
-        >
-          <input
-            name="name"
-            aria-label="ชื่อ"
-            placeholder="ชื่อหมวดหมู่ / สถานที่"
-            required
-            defaultValue={edit?.data.name}
-          />
-          <select name="parent_id" defaultValue={edit?.data.parent_id || ""}>
-            <option value="">ระดับบนสุด</option>
-            {rows
-              .filter((r: any) => r.id !== edit?.id)
-              .map((r: any) => (
-                <option value={r.id} key={r.id}>
-                  {r.data.name}
-                </option>
-              ))}
-          </select>
-          {kind === "category" && (
-            <>
-              <select name="type" defaultValue={edit?.data.type || "movable"}>
-                <option value="movable">สังหาริมทรัพย์</option>
-                <option value="immovable">อสังหาริมทรัพย์</option>
-              </select>
-              <input
-                name="fields"
-                placeholder="ช่องเพิ่มเติม คั่นด้วยจุลภาค"
-                defaultValue={edit?.data.fields?.join(", ")}
-              />
-            </>
-          )}
-          <label>
-            <input
-              name="active"
-              type="checkbox"
-              defaultChecked={edit?.data.active ?? true}
-            />
-            ใช้งาน
-          </label>
-          <button className="primary">
-            {edit ? "บันทึกแก้ไข" : "เพิ่มรายการ"}
+      <div className="section-heading">
+        <h3>{kind === "category" ? "หมวดหมู่ทรัพย์สิน" : "สถานที่เก็บ"}</h3>
+        {canEdit && (
+          <button className="primary" onClick={() => setEdit("new")}>
+            เพิ่ม{noun}
           </button>
-          {edit && (
-            <button type="button" onClick={() => setEdit(null)}>
-              ยกเลิก
-            </button>
-          )}
-        </form>
+        )}
+      </div>
+      {edit && (
+        <div className="overlay" onClick={() => setEdit(null)}>
+          <section
+            className="modal narrow"
+            role="dialog"
+            aria-label={edit === "new" ? "เพิ่ม" + noun : "แก้ไข" + noun}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>{edit === "new" ? "เพิ่ม" + noun : "แก้ไข" + noun}</h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                void run(async () => {
+                  await save(
+                    kind,
+                    {
+                      name: String(f.get("name")),
+                      parent_id: f.get("parent_id") || null,
+                      active: f.get("active") === "on",
+                      ...(kind === "category"
+                        ? {
+                            type: f.get("type"),
+                            fields: String(f.get("fields"))
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          }
+                        : {}),
+                    },
+                    edit === "new" ? undefined : edit,
+                  );
+                  setEdit(null);
+                });
+              }}
+            >
+              <label>
+                ชื่อ
+                <input
+                  name="name"
+                  required
+                  autoFocus
+                  defaultValue={edit === "new" ? "" : edit.data.name}
+                />
+              </label>
+              <label>
+                อยู่ภายใต้
+                <select
+                  name="parent_id"
+                  defaultValue={edit === "new" ? "" : edit.data.parent_id || ""}
+                >
+                  <option value="">ไม่มี (ระดับบนสุด)</option>
+                  {rows
+                    .filter((r: any) => r.id !== edit?.id)
+                    .map((r: any) => (
+                      <option value={r.id} key={r.id}>
+                        {kind === "location" ? pathName(r.id) : r.data.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {kind === "category" && (
+                <>
+                  <label>
+                    ประเภททรัพย์สิน
+                    <select
+                      name="type"
+                      defaultValue={edit === "new" ? "movable" : edit.data.type}
+                    >
+                      {["movable", "fixed_movable", "supplies", "immovable"].map(
+                        (t) => (
+                          <option key={t} value={t}>
+                            {labels[t]}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                  <label>
+                    ช่องข้อมูลเพิ่มเติม (คั่นด้วย ,)
+                    <input
+                      name="fields"
+                      defaultValue={
+                        edit === "new" ? "" : edit.data.fields?.join(", ")
+                      }
+                    />
+                  </label>
+                </>
+              )}
+              <label className="check">
+                <input
+                  name="active"
+                  type="checkbox"
+                  defaultChecked={edit === "new" ? true : edit.data.active}
+                />
+                ใช้งาน
+              </label>
+              <div className="form-actions">
+                <button type="button" onClick={() => setEdit(null)}>
+                  ยกเลิก
+                </button>
+                <button className="primary">บันทึก</button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
       {rows.map((r: any) => (
         <div className="location-row" key={r.id}>
-          {kind === "location" ? <MapPin size={20} /> : <Tags size={20} />}
           <span>
             {kind === "location" ? pathName(r.id) : r.data.name}
             <small>
-              {r.data.active ? "ใช้งาน" : "ปิดใช้งาน"} ·{" "}
+              {r.data.active ? "ใช้งาน" : "ปิดใช้งาน"},{" "}
+              {kind === "category" ? labels[r.data.type] + ", " : ""}
               {assets.filter((a: any) => a.data[kind + "_id"] === r.id).length}{" "}
               รายการ
             </small>
           </span>
-          {kind === "location" && (
-            <button onClick={() => onLocation(r.id)}>ดูทรัพย์สิน</button>
-          )}
-          {canEdit && <button onClick={() => setEdit(r)}>แก้ไข</button>}
+          <span>
+            {kind === "location" && (
+              <button onClick={() => onLocation(r.id)}>ดูทรัพย์สิน</button>
+            )}
+            {canEdit && <button onClick={() => setEdit(r)}>แก้ไข</button>}
+            {canEdit && (
+              <button className="danger" onClick={() => void ask(r)}>
+                ลบ
+              </button>
+            )}
+          </span>
         </div>
       ))}
     </section>
@@ -1617,15 +1760,24 @@ function Taxonomy({
 function Inventory({ assets, sessions, save, run, canEdit }: any) {
   const [active, setActive] = useState<any>(null),
     [name, setName] = useState(""),
-    [items, setItems] = useState<any>({});
+    [items, setItems] = useState<any>({}),
+    [start, setStart] = useState(false);
   return (
     <section className="panel">
       <h3>ตรวจนับทรัพย์สิน</h3>
       {!active ? (
         <>
+          <div className="form-actions">
+            <button className="primary" disabled={!canEdit} onClick={() => setStart(true)}>
+              เริ่มรอบตรวจนับใหม่
+            </button>
+          </div>
+          {start && (
+            <Modal title="เริ่มรอบตรวจนับใหม่" narrow onClose={() => setStart(false)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              setStart(false);
               setActive({ data: { name }, id: null });
               setItems(
                 Object.fromEntries(
@@ -1643,12 +1795,20 @@ function Inventory({ assets, sessions, save, run, canEdit }: any) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="ตรวจนับประจำปี 2569"
+                autoFocus
               />
             </label>
-            <button className="primary" disabled={!canEdit}>
-              เริ่มตรวจนับ
-            </button>
+            <div className="form-actions">
+              <button type="button" onClick={() => setStart(false)}>
+                ยกเลิก
+              </button>
+              <button className="primary" disabled={!canEdit}>
+                เริ่มตรวจนับ
+              </button>
+            </div>
           </form>
+            </Modal>
+          )}
           {sessions.map((s: any) => (
             <button
               className="location-row"
@@ -1659,7 +1819,7 @@ function Inventory({ assets, sessions, save, run, canEdit }: any) {
                 setItems(s.data.items);
               }}
             >
-              {s.data.name} ·{" "}
+              {s.data.name}  {" "}
               {s.data.status === "completed" ? "เสร็จสิ้น" : "กำลังตรวจนับ"}
             </button>
           ))}

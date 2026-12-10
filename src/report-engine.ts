@@ -1,6 +1,12 @@
 import ExcelJS from "exceljs";
 import { movableTitle } from "./report-html";
-import { templates, registerRows, type RegisterType } from "../shared/reports";
+import {
+  templates,
+  registerRows,
+  formOf,
+  registerNames,
+  type RegisterType,
+} from "../shared/reports";
 import type { RecordRow } from "../shared/model";
 export type ReportInput = {
   type: RegisterType;
@@ -9,7 +15,7 @@ export type ReportInput = {
   locationName: (id: string) => string;
 };
 export function reportDefinition(input: ReportInput) {
-  const t = templates[input.type],
+  const t = templates[formOf(input.type)],
     rows = registerRows(input.records, input.type, input.locationName);
   const center = (text: string, extra: any = {}) => ({
     text,
@@ -33,12 +39,12 @@ export function reportDefinition(input: ReportInput) {
   const lower = t.headers.map((h, i) => (i >= 6 && i <= 8 ? center(h) : {}));
   // Movable register follows the Office of Buddhism form (คู่มือไวยาวัจกร, PDF p.218):
   // no draft watermark/footer, title "ทะเบียนสังหาริมทรัพย์ของวัด<ชื่อวัด>".
-  const official = input.type === "movable";
+  const official = formOf(input.type) === "movable";
   return {
     pageSize: "A4",
     pageOrientation: "landscape",
     pageMargins: [26, 30, 26, 38],
-    defaultStyle: { font: "Sarabun", fontSize: 9, lineHeight: 1.2 },
+    defaultStyle: { font: "THSarabunPSK", fontSize: 16, lineHeight: 1 },
     info: { title: t.title, subject: t.id, creator: "WatAssets" },
     ...(official
       ? {}
@@ -55,7 +61,7 @@ export function reportDefinition(input: ReportInput) {
       {
         text: official ? movableTitle(input.temple) : t.title,
         alignment: "center",
-        fontSize: 15,
+        fontSize: 16,
         margin: [0, 0, 0, official ? 14 : 10],
       },
       official
@@ -98,8 +104,8 @@ export function reportDefinition(input: ReportInput) {
       ? {}
       : {
           footer: (page: number, pages: number) => ({
-            text: `ฉบับตรวจสอบ • ${t.id} • A4 แนวนอน (ขนาดกระดาษยังรอยืนยัน) • หน้า ${page}/${pages}`,
-            fontSize: 7,
+            text: `ฉบับตรวจสอบ - ${t.id} - A4 แนวนอน (ขนาดกระดาษยังรอยืนยัน) - หน้า ${page}/${pages}`,
+            fontSize: 16,
             alignment: "center",
             margin: [10, 8, 10, 0],
           }),
@@ -191,13 +197,19 @@ export async function pdfBlob(input: ReportInput | null, definition?: any) {
   const pdfMake = (await import("pdfmake/build/pdfmake")).default as any;
   if (!fontPromise)
     fontPromise = (async () => {
-      const response = await fetch("/fonts/Sarabun-Regular.ttf");
-      if (!response.ok)
-        throw new Error("ยังไม่ได้แคชฟอนต์ Sarabun กรุณาเปิดออนไลน์หนึ่งครั้ง");
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      let binary = "";
-      for (const b of bytes) binary += String.fromCharCode(b);
-      return { "Sarabun-Regular.ttf": btoa(binary) };
+      const load = async (file: string) => {
+        const response = await fetch("/fonts/" + file);
+        if (!response.ok)
+          throw new Error("ยังไม่ได้เก็บฟอนต์ TH SarabunPSK ไว้ในเครื่อง กรุณาเปิดตอนมีอินเทอร์เน็ตหนึ่งครั้ง");
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        let binary = "";
+        for (const b of bytes) binary += String.fromCharCode(b);
+        return btoa(binary);
+      };
+      return {
+        "THSarabunPSK-Regular.ttf": await load("THSarabunPSK-Regular.ttf"),
+        "THSarabunPSK-Bold.ttf": await load("THSarabunPSK-Bold.ttf"),
+      };
     })();
   try {
     pdfMake.addVirtualFileSystem(await fontPromise);
@@ -206,11 +218,11 @@ export async function pdfBlob(input: ReportInput | null, definition?: any) {
     throw e;
   }
   pdfMake.fonts = {
-    Sarabun: {
-      normal: "Sarabun-Regular.ttf",
-      bold: "Sarabun-Regular.ttf",
-      italics: "Sarabun-Regular.ttf",
-      bolditalics: "Sarabun-Regular.ttf",
+    THSarabunPSK: {
+      normal: "THSarabunPSK-Regular.ttf",
+      bold: "THSarabunPSK-Bold.ttf",
+      italics: "THSarabunPSK-Regular.ttf",
+      bolditalics: "THSarabunPSK-Bold.ttf",
     },
   };
   return (await pdfMake
@@ -245,8 +257,8 @@ export async function photoCatalog(input: ReportInput, photos: any[]) {
     cards.push({
       stack: [
         picture,
-        { text: r.data.code, fontSize: 10, margin: [0, 8, 0, 2] },
-        { text: r.data.name, fontSize: 12 },
+        { text: r.data.code, fontSize: 16, margin: [0, 8, 0, 2] },
+        { text: r.data.name, fontSize: 16, bold: true },
         {
           text:
             input.records.find((c) => c.id === r.data.category_id)?.data.name ||
@@ -265,11 +277,11 @@ export async function photoCatalog(input: ReportInput, photos: any[]) {
   return pdfBlob(input, {
     pageSize: "A4",
     pageMargins: [30, 35, 30, 35],
-    defaultStyle: { font: "Sarabun", fontSize: 10 },
+    defaultStyle: { font: "THSarabunPSK", fontSize: 16 },
     content: [
       {
-        text: "บัญชีภาพทรัพย์สิน — รายงานภายใน",
-        fontSize: 18,
+        text: "บัญชีภาพทรัพย์สิน - รายงานภายใน",
+        fontSize: 16,
         margin: [0, 0, 0, 8],
       },
       { text: input.temple, margin: [0, 0, 0, 14] },
@@ -279,15 +291,15 @@ export async function photoCatalog(input: ReportInput, photos: any[]) {
       },
     ],
     footer: (p: number, n: number) => ({
-      text: `WatAssets • บัญชีภาพทรัพย์สิน • ${p}/${n}`,
+      text: `WatAssets - บัญชีภาพทรัพย์สิน - ${p}/${n}`,
       alignment: "center",
-      fontSize: 8,
+      fontSize: 16,
     }),
   });
 }
 export async function xlsxBuffer(input: ReportInput) {
-  const t = templates[input.type],
-    official = input.type === "movable",
+  const t = templates[formOf(input.type)],
+    official = formOf(input.type) === "movable",
     rows = registerRows(input.records, input.type, input.locationName),
     book = new ExcelJS.Workbook();
   book.creator = "WatAssets";
@@ -311,7 +323,7 @@ export async function xlsxBuffer(input: ReportInput) {
     },
     ...(official
       ? {}
-      : { headerFooter: { oddFooter: `ฉบับตรวจสอบ • ${t.id} • &P / &N` } }),
+      : { headerFooter: { oddFooter: `ฉบับตรวจสอบ - ${t.id} - &P / &N` } }),
   });
   sheet.mergeCells("A1:J1");
   sheet.getCell("A1").value = official
@@ -324,7 +336,7 @@ export async function xlsxBuffer(input: ReportInput) {
     sheet.getCell("A2").value = t.identifier;
     sheet.getCell("A2").alignment = { horizontal: "right" };
     sheet.getCell("A3").value =
-      "ฉบับตรวจสอบ — A4 แนวนอน ขนาดกระดาษและการรับรองแบบยังรอยืนยัน";
+      "ฉบับตรวจสอบ - A4 แนวนอน ขนาดกระดาษและการรับรองแบบยังรอยืนยัน";
   }
   sheet.getRow(2).height = official ? 8 : 15;
   sheet.getRow(3).height = official ? 8 : 22;

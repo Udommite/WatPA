@@ -13,7 +13,18 @@ import multer from "multer";
 import sharp from "sharp";
 import { z } from "zod";
 import { db, transaction, dataDir } from "./db.ts";
-import { assetSchema, admin, writable, roles } from "../shared/model.ts";
+import {
+  assetSchema,
+  admin,
+  isAbbot,
+  canRead,
+  canWrite,
+  roles,
+  modules,
+} from "../shared/model.ts";
+import { finance } from "./finance.ts";
+import { archive, files as fileRoutes } from "./archive.ts";
+import { applyDefaults } from "./defaults.ts";
 const app = express();
 app.disable("x-powered-by");
 app.use(
@@ -85,7 +96,7 @@ app.use("/api", async (req, res, next) => {
   if (!token) return res.status(401).json({ error: "กรุณาเข้าสู่ระบบ" });
   const user = (
     await db.query(
-      "SELECT u.id,u.name,u.email,s.temple_id,m.role,t.name temple_name,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN temple_memberships m ON m.user_id=u.id AND m.temple_id=s.temple_id JOIN temples t ON t.id=s.temple_id WHERE s.token_hash=$1 AND s.expires_at>now() AND m.active=true",
+      "SELECT u.id,u.name,u.email,s.temple_id,m.role,m.modules,m.signer,t.name temple_name,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN temple_memberships m ON m.user_id=u.id AND m.temple_id=s.temple_id JOIN temples t ON t.id=s.temple_id WHERE s.token_hash=$1 AND s.expires_at>now() AND m.active=true",
       [hash(token)],
     )
   ).rows[0];
@@ -110,14 +121,23 @@ app.post("/api/logout", async (req, res) => {
 });
 app.get("/api/snapshot", async (_req, res) => {
   const u = res.locals.user;
+  if (!canRead(u, "assets"))
+    return res.status(403).json({ error: "ไม่มีสิทธิ์ดูทะเบียนทรัพย์สิน" });
   res.json(
     await transaction(u.temple_id, async (q) => ({
+      // Only people who can edit see whether an item is printed on the forms.
       records: (
         await q.query(
           "SELECT * FROM records WHERE temple_id=$1 ORDER BY updated_at",
           [u.temple_id],
         )
-      ).rows,
+      ).rows.map((r: any) => {
+        if (r.kind === "asset" && !canWrite(u, "assets")) {
+          const { show_in_form: _hidden, ...rest } = r.data;
+          return { ...r, data: rest };
+        }
+        return r;
+      }),
       images: (
         await q.query("SELECT * FROM asset_images WHERE temple_id=$1", [
           u.temple_id,
@@ -149,9 +169,9 @@ const taxonomy = z.object({
 app.post("/api/sync", async (req, res) => {
   const u = res.locals.user,
     op = opSchema.parse(req.body);
-  if (!writable(u.role))
+  if (!canWrite(u, "assets"))
     return res.status(403).json({ error: "ไม่มีสิทธิ์แก้ไขทะเบียน" });
-  if (["category", "location"].includes(op.kind) && !admin(u.role))
+  if (["category", "location"].includes(op.kind) && !admin(u))
     return res.status(403).json({ error: "เฉพาะผู้ดูแลวัด" });
   const result = await transaction(u.temple_id, async (q) => {
     const prev = (
@@ -185,13 +205,18 @@ app.post("/api/sync", async (req, res) => {
     let data: any = op.data;
     if (op.kind === "asset") {
       data = assetSchema.parse(data);
-      if (data.status === "disposed")
-        throw Object.assign(
-          new Error(
-            "ต้องใช้กระบวนการอนุมัติจำหน่าย ไม่อนุญาตให้เปลี่ยนสถานะโดยตรง",
-          ),
-          { status: 403 },
-        );
+      if (data.status === "disposed") {
+        if (!isAbbot(u))
+          throw Object.assign(
+            new Error("เฉพาะเจ้าอาวาสหรือผู้ดูแลระบบที่จำหน่ายออกได้"),
+            { status: 403 },
+          );
+        if (!data.disposal_reason)
+          throw new Error("กรุณาเลือกเหตุที่จำหน่ายออก");
+      } else {
+        data.disposal_reason = null;
+        data.disposal_date = null;
+      }
       for (const [field, kind] of [
         ["category_id", "category"],
         ["location_id", "location"],
@@ -272,7 +297,7 @@ app.post("/api/sync", async (req, res) => {
         seen.add(parent);
         const row = (
           await q.query(
-            "SELECT data FROM records WHERE id=$1 AND temple_id=$2 AND kind=$3",
+            "SELECT data FROM records WHERE id=$1 AND temple_id=$2 AND kind=$3 AND deleted_at IS NULL",
             [parent, u.temple_id, op.kind],
           )
         ).rows[0];
@@ -340,7 +365,7 @@ const upload = multer({
 });
 app.post("/api/images", upload.single("photo"), async (req, res) => {
   const u = res.locals.user;
-  if (!writable(u.role)) return res.status(403).json({ error: "ไม่มีสิทธิ์" });
+  if (!canWrite(u, "assets")) return res.status(403).json({ error: "ไม่มีสิทธิ์" });
   const id = z.string().uuid().parse(req.body.id),
     asset = z.string().uuid().parse(req.body.asset_id),
     caption = z
@@ -420,7 +445,7 @@ app.get("/api/images/:id", async (req, res) => {
 });
 app.post("/api/documents", upload.single("document"), async (req, res) => {
   const u = res.locals.user;
-  if (!writable(u.role)) return res.status(403).json({ error: "ไม่มีสิทธิ์" });
+  if (!canWrite(u, "assets")) return res.status(403).json({ error: "ไม่มีสิทธิ์" });
   const id = z.string().uuid().parse(req.body.id),
     asset = z.string().uuid().parse(req.body.asset_id),
     name = z.string().min(1).max(200).parse(req.body.name);
@@ -477,11 +502,11 @@ app.get("/api/documents/:id", async (req, res) => {
 });
 app.get("/api/members", async (_req, res) => {
   const u = res.locals.user;
-  if (!admin(u.role)) return res.sendStatus(403);
+  if (!admin(u)) return res.sendStatus(403);
   res.json(
     (
       await db.query(
-        "SELECT u.id,u.name,u.email,m.role,m.active FROM users u JOIN temple_memberships m ON m.user_id=u.id WHERE m.temple_id=$1",
+        "SELECT u.id,u.name,u.email,m.role,m.modules,m.signer,m.active FROM users u JOIN temple_memberships m ON m.user_id=u.id WHERE m.temple_id=$1",
         [u.temple_id],
       )
     ).rows,
@@ -489,13 +514,15 @@ app.get("/api/members", async (_req, res) => {
 });
 app.post("/api/members", async (req, res) => {
   const u = res.locals.user;
-  if (!admin(u.role)) return res.sendStatus(403);
+  if (!admin(u)) return res.sendStatus(403);
   const d = z
     .object({
       email: z.string().email(),
       name: z.string().min(1),
       password: z.string().min(12).max(200),
       role: z.enum(roles).refine((r) => r !== "super_admin"),
+      modules: z.array(z.enum(modules)).default([...modules]),
+      signer: z.enum(["treasurer", "delegate"]).nullable().default(null),
     })
     .parse(req.body);
   const id = randomUUID();
@@ -504,18 +531,17 @@ app.post("/api/members", async (req, res) => {
       "INSERT INTO users(id,email,name,password_hash) VALUES($1,$2,$3,$4)",
       [id, d.email.toLowerCase(), d.name, await bcrypt.hash(d.password, 12)],
     );
-    await q.query("INSERT INTO temple_memberships VALUES($1,$2,$3,true)", [
-      u.temple_id,
-      id,
-      d.role,
-    ]);
+    await q.query(
+      "INSERT INTO temple_memberships(temple_id,user_id,role,active,modules,signer) VALUES($1,$2,$3,true,$4,$5)",
+      [u.temple_id, id, d.role, JSON.stringify(d.modules), d.signer],
+    );
   });
   res.json({ id });
 });
 app.post("/api/members/:id/revoke", async (req, res) => {
   const u = res.locals.user,
     id = z.string().uuid().parse(req.params.id);
-  if (!admin(u.role) || id === u.id) return res.sendStatus(403);
+  if (!admin(u) || id === u.id) return res.sendStatus(403);
   await transaction(u.temple_id, async (q) => {
     await q.query(
       "UPDATE temple_memberships SET active=false WHERE temple_id=$1 AND user_id=$2",
@@ -528,6 +554,83 @@ app.post("/api/members/:id/revoke", async (req, res) => {
   });
   res.json({ ok: true });
 });
+app.post("/api/defaults", async (_req, res) => {
+  const u = res.locals.user;
+  if (!admin(u)) return res.sendStatus(403);
+  res.json({ added: await applyDefaults(u.temple_id, u.id) });
+});
+// Categories and locations can be removed only while nothing refers to them.
+app.delete("/api/records/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = z.string().uuid().parse(req.params.id);
+  if (!admin(u)) return res.sendStatus(403);
+  await transaction(u.temple_id, async (q) => {
+    const r = (
+      await q.query(
+        "SELECT * FROM records WHERE id=$1 AND temple_id=$2 AND kind IN ('category','location') AND deleted_at IS NULL FOR UPDATE",
+        [id, u.temple_id],
+      )
+    ).rows[0];
+    if (!r) throw Object.assign(new Error("ไม่พบรายการ"), { status: 404 });
+    const col = r.kind === "category" ? "category_id" : "location_id";
+    const used = Number(
+      (
+        await q.query(
+          `SELECT count(*) n FROM assets WHERE temple_id=$1 AND ${col}=$2`,
+          [u.temple_id, id],
+        )
+      ).rows[0].n,
+    );
+    const kids = Number(
+      (
+        await q.query(
+          "SELECT count(*) n FROM records WHERE temple_id=$1 AND kind=$2 AND deleted_at IS NULL AND data->>'parent_id'=$3",
+          [u.temple_id, r.kind, id],
+        )
+      ).rows[0].n,
+    );
+    const moved =
+      r.kind === "location"
+        ? Number(
+            (
+              await q.query(
+                "SELECT count(*) n FROM asset_transfers WHERE temple_id=$1 AND (from_location=$2 OR to_location=$2)",
+                [u.temple_id, id],
+              )
+            ).rows[0].n,
+          )
+        : 0;
+    if (used || kids || moved)
+      throw Object.assign(
+        new Error(
+          used
+            ? `ลบไม่ได้ เพราะมีทรัพย์สิน ${used} รายการใช้อยู่`
+            : kids
+              ? `ลบไม่ได้ เพราะมีรายการย่อย ${kids} รายการ`
+              : "ลบไม่ได้ เพราะมีประวัติการย้ายทรัพย์สิน ให้ปิดใช้งานแทน",
+        ),
+        { status: 409 },
+      );
+    if (r.kind === "category") {
+      await q.query(
+        "DELETE FROM category_custom_fields WHERE category_id=$1 AND temple_id=$2",
+        [id, u.temple_id],
+      );
+      await q.query("DELETE FROM asset_categories WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+    } else
+      await q.query("DELETE FROM locations WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+    await q.query(
+      "UPDATE records SET deleted_at=now(),revision=revision+1,updated_by=$3,updated_at=now() WHERE id=$1 AND temple_id=$2",
+      [id, u.temple_id, u.id],
+    );
+    await q.query(
+      "INSERT INTO asset_audit_logs(id,temple_id,entity_id,user_id,action,before_data,after_data) VALUES($1,$2,$3,$4,'delete',$5,NULL)",
+      [randomUUID(), u.temple_id, id, u.id, JSON.stringify(r.data)],
+    );
+  });
+  res.json({ ok: true });
+});
+app.use("/api", finance, archive, fileRoutes);
 app.use(express.static(path.resolve("dist")));
 app.get("/{*path}", (_req, res) =>
   res.sendFile(path.resolve("dist/index.html")),

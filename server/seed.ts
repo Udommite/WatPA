@@ -1,6 +1,7 @@
 import { db, close } from "./db.ts";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
+import { applyDefaults } from "./defaults.ts";
 const password = process.env.SEED_ADMIN_PASSWORD;
 if (!password || password.length < 12)
   throw new Error("Set SEED_ADMIN_PASSWORD to at least 12 characters in .env");
@@ -16,7 +17,7 @@ const t = randomUUID(),
   u = randomUUID();
 await db.query("INSERT INTO temples(id,name) VALUES($1,$2)", [
   t,
-  "วัดตัวอย่าง • ข้อมูลสาธิต",
+  "วัดตัวอย่าง - ข้อมูลสาธิต",
 ]);
 await db.query(
   "INSERT INTO users(id,email,password_hash,name) VALUES($1,$2,$3,$4)",
@@ -99,10 +100,11 @@ for (const [i, name] of [
     description: "ตัวอย่างสำหรับทดลองระบบ ไม่ใช่ทะเบียนจริง",
     custodian: "ไวยาวัจกร",
     condition: i === 2 ? "damaged" : "good",
-    status: i === 1 ? "review" : "active",
+    status: i === 1 ? "repair" : "active",
     notes: "",
     official: {},
     metadata: {},
   });
+await applyDefaults(t, u);
 console.log("Seeded demonstration temple and administrator:", email);
 await close();

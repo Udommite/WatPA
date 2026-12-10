@@ -1,8 +1,15 @@
+import FileDrop from "./FileDrop";
 import { useEffect, useMemo, useState } from "react";
 import ExcelJS from "exceljs";
 import Papa from "papaparse";
 import type { RecordRow } from "../shared/model";
-import { templates, registerRows, type RegisterType } from "../shared/reports";
+import {
+  templates,
+  registerRows,
+  formOf,
+  registerNames,
+  type RegisterType,
+} from "../shared/reports";
 import { importFields, planImport, type Mapping } from "../shared/imports";
 import {
   pdfBlob,
@@ -14,8 +21,8 @@ import {
 import {
   registerHtml,
   incomeExpenseHtml,
-  htmlBlobUrl,
-  printHtml,
+  openPreview,
+  openBlobPreview,
 } from "./report-html";
 import { importAssets } from "./store";
 export default function Reports({
@@ -36,24 +43,16 @@ export default function Reports({
   const [type, setType] = useState<RegisterType>("movable"),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [preview, setPreview] = useState(""),
     [accepted, setAccepted] = useState(false);
   const input = { type, temple, records, locationName },
     mapped = registerRows(records, type, locationName),
-    template = templates[type];
+    template = templates[formOf(type)];
   const warnings = mapped.flatMap((r) =>
     r.warnings.map((w) => r.code + ": " + w),
   );
   useEffect(() => {
-    setPreview("");
     setAccepted(false);
   }, [type, records]);
-  useEffect(
-    () => () => {
-      if (preview) URL.revokeObjectURL(preview);
-    },
-    [preview],
-  );
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -68,36 +67,26 @@ export default function Reports({
   return (
     <>
       <section className="panel">
-        <h3>ทะเบียนตามคู่มือ 2567 — ฉบับตรวจสอบ</h3>
-        <p>
-          ตรวจข้อมูลและตัวอย่างก่อนส่งออก
-          ไฟล์นี้ยังไม่ใช่แบบที่ได้รับการรับรองจากหน่วยงานผู้รับ
-        </p>
+        <h3>ทะเบียนทรัพย์สิน</h3>
+        
         <label>
-          เวอร์ชันเทมเพลต
+          ประเภททรัพย์สิน
           <select
             value={type}
             onChange={(e) => setType(e.target.value as RegisterType)}
           >
-            <option value="movable">
-              {templates.movable.id} · สังหาริมทรัพย์
-            </option>
-            <option value="immovable">
-              {templates.immovable.id} · อสังหาริมทรัพย์
-            </option>
+            {(Object.keys(registerNames) as RegisterType[]).map((t) => (
+              <option key={t} value={t}>
+                {registerNames[t]} (
+                {formOf(t) === "immovable" ? "ศบว.1" : "ทส.ว-ศบว.1-2"})
+              </option>
+            ))}
           </select>
         </label>
-        <div className="warning">
-          อ้างอิงหน้าพิมพ์ {template.sourcePage} • A4
-          แนวนอนเป็นค่าที่เลือกสำหรับฉบับตรวจสอบ ยังไม่ยืนยันขนาดกระดาษแบบทางการ
-          • ของบริจาคไม่ใส่มูลค่าประเมินในช่องราคาซื้อ •
-          ช่องจำหน่ายเว้นว่างจนเชื่อมข้อมูลอนุมัติที่ตรวจสอบแล้ว
-        </div>
         {warnings.length > 0 && (
           <details open>
             <summary>
               ข้อควรตรวจสอบ {warnings.length} ข้อ
-              (ไม่ใช่ข้อบังคับทางกฎหมายที่ยืนยันแล้ว)
             </summary>
             <ul>
               {warnings.slice(0, 100).map((w, i) => (
@@ -128,7 +117,7 @@ export default function Reports({
                         maxWidth: 220,
                       }}
                     >
-                      {c || "—"}
+                      {c || "-"}
                     </td>
                   ))}
                 </tr>
@@ -136,50 +125,28 @@ export default function Reports({
             </tbody>
           </table>
         </div>
-        <p>
-          ทั้งหมด {mapped.length} รายการ · ตารางหน้าเว็บแสดงสูงสุด 100 รายการ
-          ไฟล์ส่งออกมีทั้งหมด
-        </p>
-        <button
-          disabled={busy || !mapped.length}
-          onClick={() =>
-            void run(async () =>
-              setPreview(htmlBlobUrl(registerHtml(input, location.origin + "/fonts/"))),
-            )
-          }
-        >
-          ดูตัวอย่าง
-        </button>
-        {preview && (
-          <iframe
-            title="ตัวอย่างทะเบียน PDF"
-            src={preview}
-            style={{
-              width: "100%",
-              height: 540,
-              border: "1px solid #ddd",
-              marginTop: 16,
-            }}
-          />
-        )}
+        
         <label>
           <input
             type="checkbox"
             checked={accepted}
             onChange={(e) => setAccepted(e.target.checked)}
           />{" "}
-          ตรวจข้อมูลแล้ว และรับทราบว่าไฟล์เป็นฉบับตรวจสอบ ยังไม่รับรองแบบ
+          ตรวจข้อมูลแล้ว
         </label>
         <div className="form-actions">
           <button
             disabled={busy || !accepted || !mapped.length}
             onClick={() =>
               void run(async () =>
-                printHtml(registerHtml(input, location.origin + "/fonts/")),
+                openPreview(
+                  registerHtml(input, location.origin + "/fonts/"),
+                  template.title,
+                ),
               )
             }
           >
-            พิมพ์ / บันทึกเป็น PDF
+            ดูตัวอย่างและบันทึก PDF
           </button>
           <button
             className="primary"
@@ -199,7 +166,7 @@ export default function Reports({
             ดาวน์โหลด Excel
           </button>
         </div>
-        {busy && <p role="status">กำลังเตรียมไฟล์…</p>}
+        {busy && <p role="status">กำลังเตรียมไฟล์...</p>}
         {error && (
           <p className="warning" role="alert">
             {error}
@@ -208,22 +175,20 @@ export default function Reports({
       </section>
       <section className="panel">
         <h3>สรุปบัญชีรายรับ - รายจ่าย (แบบที่ 1 สำหรับวัด)</h3>
-        <p>
-          แบบฟอร์มตามคู่มือไวยาวัจกร (PDF หน้า 227)
-          ระบบยังไม่มีข้อมูลบัญชีรายรับ-รายจ่าย จึงส่งออกเป็นแบบเปล่าพร้อมชื่อวัด
-        </p>
+        
         <div className="form-actions">
           <button
             disabled={busy}
             onClick={() =>
               void run(async () =>
-                printHtml(
+                openPreview(
                   incomeExpenseHtml(temple, location.origin + "/fonts/"),
+                  "สรุปบัญชีรายรับ - รายจ่าย (แบบเปล่า)",
                 ),
               )
             }
           >
-            พิมพ์ / บันทึกเป็น PDF
+            ดูตัวอย่างและบันทึก PDF
           </button>
           <button
             disabled={busy}
@@ -251,22 +216,16 @@ export default function Reports({
       </section>
       <section className="panel">
         <h3>บัญชีภาพทรัพย์สิน</h3>
-        <p>
-          รายงานภายในแยกจากแบบทะเบียน แสดงภาพหลัก รหัส ชื่อ หมวดหมู่
-          และสถานที่จัดเก็บ
-        </p>
+        
         <button
           disabled={busy}
           onClick={() =>
             void run(async () =>
-              downloadBlob(
-                await photoCatalog(input, photos),
-                "watassets-photo-catalog.pdf",
-              ),
+              openBlobPreview(photoCatalog(input, photos)),
             )
           }
         >
-          ดาวน์โหลดบัญชีภาพ PDF
+          ดูตัวอย่างและบันทึกบัญชีภาพ PDF
         </button>
       </section>
       {canEdit && (
@@ -385,7 +344,7 @@ function Importer({
         throw new Error("หัวคอลัมน์ต้องไม่ว่างและไม่ซ้ำ");
       matrix = matrix.filter((r) => r.some((v) => v.trim()));
       if (!matrix.length || matrix.length > 1000)
-        throw new Error("ต้องมีข้อมูล 1–1,000 แถว");
+        throw new Error("ต้องมีข้อมูล 1-1,000 แถว");
       if (matrix.some((r) => r.length > cols.length))
         throw new Error("จำนวนคอลัมน์บางแถวเกินหัวตาราง");
       setSource(
@@ -410,22 +369,15 @@ function Importer({
   return (
     <section className="panel">
       <h3>นำเข้าทรัพย์สินจาก Excel / CSV</h3>
-      <p>
-        หนึ่งชีต แถวแรกเป็นชื่อคอลัมน์ รองรับ 1,000 รายการต่อครั้ง
-        ต้องสร้างหมวดหมู่และสถานที่ก่อน นำเข้าเฉพาะรายการใหม่ในสถานะรอตรวจสอบ
-      </p>
-      <label>
-        เลือกไฟล์
-        <input
-          type="file"
-          accept=".xlsx,.csv"
-          disabled={busy}
-          onChange={(e) => {
-            if (e.target.files?.[0]) void load(e.target.files[0]);
-            e.target.value = "";
-          }}
-        />
-      </label>
+      
+      <FileDrop
+        instant
+        accept=".xlsx,.csv"
+        label="ลากไฟล์ Excel (.xlsx) หรือ CSV มาวางที่นี่"
+        onFiles={(l) => {
+          if (!busy && l[0]) void load(l[0]);
+        }}
+      />
       {source.length > 0 && (
         <>
           <div className="form-grid">
@@ -448,10 +400,7 @@ function Importer({
               </label>
             ))}
           </div>
-          <p>
-            {source.length} รายการ · มีข้อผิดพลาด {invalid} รายการ ·
-            ค่าว่างของมูลค่าจะเก็บเป็น “ไม่ทราบ” ไม่ใช่ศูนย์
-          </p>
+          <p>{source.length} รายการ ผิดพลาด {invalid} รายการ</p>
           <div className="table-wrap">
             <table>
               <thead>
@@ -476,7 +425,7 @@ function Importer({
               </tbody>
             </table>
           </div>
-          <small>ตัวอย่าง 30 แถวแรก ระบบตรวจทุกแถวก่อนบันทึก</small>
+          
           <div className="form-actions">
             <button disabled={busy} onClick={() => setSource([])}>
               ยกเลิก
@@ -506,7 +455,7 @@ function Importer({
           </div>
         </>
       )}
-      {busy && <p>กำลังประมวลผล…</p>}
+      {busy && <p>กำลังประมวลผล...</p>}
       {error && (
         <p role="alert" className="warning">
           {error}

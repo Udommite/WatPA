@@ -24,7 +24,8 @@ test("encrypted offline edits survive lock/reopen; reconnect sync is durable and
       value = {
         id: "a",
         temple_id: "t",
-        role: "manager",
+        role: "editor",
+        modules: ["assets"],
         name: "Test",
         offline_until: new Date(Date.now() + 3600000).toISOString(),
       };
@@ -86,7 +87,7 @@ test("encrypted offline edits survive lock/reopen; reconnect sync is durable and
     acquisition_date: null,
     acquisition_method: "other",
     condition: "good",
-    status: "review",
+    status: "repair",
   };
   await assert.rejects(() => store.importAssets([imported, imported]));
   assert.equal(

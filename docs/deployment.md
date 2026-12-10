@@ -18,7 +18,7 @@ Replace the example domain with one controlled by the temple and configure DNS. 
 
 ## External PostgreSQL
 
-Set `DATABASE_URL` to an authorized PostgreSQL database connection using TLS with certificate verification. The Node `pg` pool replaces PGlite automatically. Apply migrations with a migration role; before a production launch, extract automatic startup DDL/backfill into a separate migration job and use a restricted runtime role. Policies use transaction-local `app.temple_id`. Verify RLS under the actual runtime role: table owners/superusers bypass standard RLS. Do not use a database administrator or a publicly exposed direct client credential as a substitute for tenant authorization.
+Set `DATABASE_URL` to an authorized PostgreSQL database connection using TLS with certificate verification. Apply migrations with a migration role; before a production launch, extract automatic startup DDL/backfill into a separate migration job and use a restricted runtime role. Policies use transaction-local `app.temple_id`. Verify RLS under the actual runtime role: table owners/superusers bypass standard RLS. Do not use a database administrator or a publicly exposed direct client credential as a substitute for tenant authorization.
 
 Current object files are a private filesystem store. For horizontally scaled hosting, implement a shared private S3-compatible store, presigned read URLs after authorization, upload checksum verification, quotas, and lifecycle policies. Do not deploy multiple hosts with independent object directories.
 

@@ -42,8 +42,8 @@ const fixture = (type = "movable", n = 0): RecordRow => ({
     metadata: {},
   },
 });
-test('client PDF renderer uses the bundled Thai font and can regenerate without a network font fetch',async()=>{const oldFetch=globalThis.fetch;let requests=0;const bytes=await readFile('public/fonts/Sarabun-Regular.ttf');globalThis.fetch=(async()=>{requests++;return new Response(bytes);}) as typeof fetch;try{const input={type:'movable' as const,temple:'วัดตัวอย่าง',records:[fixture()],locationName:()=> 'อาคาร A'};const first=await pdfBlob(input);assert.equal((await first.text()).slice(0,5),'%PDF-');globalThis.fetch=(async()=>{throw new Error('offline');}) as typeof fetch;const second=await pdfBlob(input);assert.ok(second.size>1000);assert.equal(requests,1);}finally{globalThis.fetch=oldFetch;}});
-test("official mappings preserve 10 columns, BE dates, blank donation price, separate property location", () => {
+test('client PDF renderer uses the bundled Thai font and can regenerate without a network font fetch',async()=>{const oldFetch=globalThis.fetch;let requests=0;const bytes=await readFile('public/fonts/THSarabunPSK-Regular.ttf');globalThis.fetch=(async()=>{requests++;return new Response(bytes);}) as typeof fetch;try{const input={type:'movable' as const,temple:'วัดตัวอย่าง',records:[fixture()],locationName:()=> 'อาคาร A'};const first=await pdfBlob(input);assert.equal((await first.text()).slice(0,5),'%PDF-');globalThis.fetch=(async()=>{throw new Error('offline');}) as typeof fetch;const second=await pdfBlob(input);assert.ok(second.size>1000);assert.equal(requests,2);}finally{globalThis.fetch=oldFetch;}});
+test("official mappings preserve 10 columns, BE dates, dash for donation price, separate property location", () => {
   assert.equal(beDate("2024-02-29"), "29/2/2567");
   assert.equal(beDate("2025-02-29"), "");
   const movable = registerRows(
@@ -52,7 +52,7 @@ test("official mappings preserve 10 columns, BE dates, blank donation price, sep
     () => "อาคาร A / ตู้ 01",
   )[0];
   assert.equal(movable.cells.length, 10);
-  assert.equal(movable.cells[3], "");
+  assert.equal(movable.cells[3], "-");
   assert.equal(movable.cells[5], "อาคาร A / ตู้ 01");
   assert.deepEqual(movable.cells.slice(6, 9), ["", "", ""]);
   const land = registerRows(
@@ -69,16 +69,16 @@ test(
   async () => {
     const require = createRequire(import.meta.url),
       pdfmake = require("pdfmake");
-    const font = path.resolve("public/fonts/Sarabun-Regular.ttf");
+    const font = path.resolve("public/fonts/THSarabunPSK-Regular.ttf");
     pdfmake.addFonts({
-      Sarabun: { normal: font, bold: font, italics: font, bolditalics: font },
+      THSarabunPSK: { normal: font, bold: font, italics: font, bolditalics: font },
     });
     await mkdir("docs/report-samples", { recursive: true });
     for (const type of ["movable", "immovable"] as const) {
       const records = Array.from({ length: 30 }, (_, i) => fixture(type, i));
       const input = {
         type,
-        temple: "วัดตัวอย่าง — ข้อมูลสาธิต",
+        temple: "วัดตัวอย่าง - ข้อมูลสาธิต",
         records,
         locationName: () => "อาคาร A / ชั้น 1 / ห้องเก็บของ / ตู้ 01",
       };

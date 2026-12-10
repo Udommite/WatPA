@@ -6,7 +6,7 @@ This repository implements the first deployable foundation, with a working early
 
 React + TypeScript + Vite PWA serves a Thai interface. An Express API authenticates users through bcrypt password hashes and opaque HttpOnly, SameSite=Strict session cookies. The database stores only SHA-256 hashes of session tokens. A session selects one temple membership; every request rechecks that membership. Anonymous access is not supported. No inventory is exposed through static files.
 
-One Node process owns embedded PGlite PostgreSQL on disk for local evaluation. `DATABASE_URL` selects an external PostgreSQL server for shared deployment. Browser clients never access either database directly. Embedded mode supports concurrent HTTP clients through one serialized transaction queue, but must not run in multiple Node processes against the same database directory.
+The Node API talks to a real PostgreSQL server named by `DATABASE_URL` through a `pg` connection pool. Browser clients never access the database directly. Uploaded files (photos, scans) are stored under `DATA_DIR`.
 
 ## Data model
 

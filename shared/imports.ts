@@ -101,7 +101,7 @@ export function planImport(
           "other",
         source: cell("source"),
         condition: "good",
-        status: "review",
+        status: "active",
         notes: cell("notes"),
       });
       if (codes.has(data.code.toLowerCase()))

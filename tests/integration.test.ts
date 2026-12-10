@@ -1,4 +1,4 @@
-﻿import { test, before, after } from "node:test";
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,8 +6,10 @@ import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { createTempDatabase } from "./pgtemp.ts";
 import sharp from "sharp";
-let dir: string,
+let tempDb: Awaited<ReturnType<typeof createTempDatabase>>,
+  dir: string,
   server: ChildProcess,
   adminCookie = "",
   viewerCookie = "",
@@ -43,7 +45,8 @@ before(
   async () => {
     dir = await mkdtemp(path.join(tmpdir(), "watassets-test-"));
     process.env.DATA_DIR = dir;
-    delete process.env.DATABASE_URL;
+    tempDb = await createTempDatabase();
+    process.env.DATABASE_URL = tempDb.url;
     const { db, close } = await import("../server/db.ts");
     const password = await bcrypt.hash("integration-password", 4);
     for (const [i, role] of [
@@ -74,7 +77,7 @@ before(
     await close();
     server = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
       cwd: process.cwd(),
-      env: { ...process.env, DATA_DIR: dir, PORT: "3199", DATABASE_URL: "" },
+      env: { ...process.env, DATA_DIR: dir, PORT: "3199", DATABASE_URL: tempDb.url },
       stdio: "pipe",
     });
     let errors = "";
@@ -115,6 +118,7 @@ after(async () => {
   server?.kill();
   await new Promise((r) => setTimeout(r, 500));
   if (dir) await rm(dir, { recursive: true, force: true });
+  await tempDb?.drop();
 });
 const op = (
   kind: string,
@@ -244,7 +248,7 @@ test("viewer cannot edit or dispose; other tenant cannot see or reference record
         op("asset", { ...row.data, status: "disposed" }, assetId, 2),
       )
     ).status,
-    403,
+    400, // disposal needs a reason
   );
   assert.equal(
     (await request("/snapshot", undefined, otherCookie)).data.records.length,

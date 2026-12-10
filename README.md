@@ -48,7 +48,7 @@ Tests launch a real disk-backed PostgreSQL engine and HTTP server, verify sessio
 
 ## Deployment and backup
 
-See [deployment.md](docs/deployment.md). Local evaluation is preconfigured. No hosted deployment, Supabase project, cloud storage account, or public inventory was created. `DATABASE_URL` allows external PostgreSQL without replacing the API. The server binds to loopback for reverse-proxy deployment.
+See [deployment.md](docs/deployment.md). Local evaluation is preconfigured. No hosted deployment, Supabase project, cloud storage account, or public inventory was created. `DATABASE_URL` points the API at PostgreSQL (required). For local work run `scripts/db-start.ps1` to start a project-owned PostgreSQL on port 5433. The server binds to loopback for reverse-proxy deployment.
 
 ## References
 

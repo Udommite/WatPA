@@ -1,5 +1,22 @@
 import type { RecordRow } from "./model";
-export type RegisterType = "movable" | "immovable";
+export type RegisterType =
+  | "movable"
+  | "fixed_movable"
+  | "supplies"
+  | "immovable";
+// Three kinds share the movable-property form; land and buildings use the other form.
+export const formOf = (t: RegisterType): "movable" | "immovable" =>
+  t === "immovable" ? "immovable" : "movable";
+export const registerNames: Record<RegisterType, string> = {
+  movable: "สังหาริมทรัพย์ที่เคลื่อนที่ได้",
+  fixed_movable: "สังหาริมทรัพย์ที่เคลื่อนที่ไม่ได้",
+  supplies: "วัสดุ",
+  immovable: "อสังหาริมทรัพย์",
+};
+const disposalReason: Record<string, string> = {
+  unusable: "ไม่สามารถใช้งานได้",
+  lost: "สูญหาย",
+};
 export const sourceHash =
   "07a324e0590c9955304dedd26f7816b6f0ca908e0313fec7f755b26e3c7d7ba8";
 export const templates = {
@@ -57,7 +74,7 @@ export function beDate(value: string | undefined | null) {
 }
 const method: Record<string, string> = {
   purchased: "ซื้อ",
-  donated: "รับบริจาค",
+  donated: "มีผู้บริจาค",
   transferred: "รับโอน",
   other: "อื่น ๆ",
 };
@@ -66,57 +83,72 @@ export function registerRows(
   type: RegisterType,
   locationName: (id: string) => string,
 ) {
+  const form = formOf(type);
   return records
-    .filter((r) => r.kind === "asset" && r.data.type === type)
+    // Items marked "ไม่แสดงในแบบฟอร์ม" stay in the system but are not printed.
+    .filter(
+      (r) =>
+        r.kind === "asset" &&
+        r.data.type === type &&
+        r.data.show_in_form !== false,
+    )
     .map((r) => {
       const d = r.data,
         o = d.official || {};
       const warnings: string[] = [];
       if (!o.registration_date || !beDate(o.registration_date))
         warnings.push("ไม่ได้ระบุวันที่ลงทะเบียนที่ถูกต้อง");
-      if (!o.registration_number && type === "immovable")
+      if (!o.registration_number && form === "immovable")
         warnings.push("ไม่ได้ระบุเลขที่ทะเบียนทางการ");
-      if (type === "immovable" && !o.property_location)
+      if (form === "immovable" && !o.property_location)
         warnings.push("ไม่ได้ระบุที่ตั้งทรัพย์สิน");
       if (
-        type === "movable" &&
+        form === "movable" &&
         d.acquisition_method === "purchased" &&
         d.value === null
       )
         warnings.push("ยังไม่ทราบราคาซื้อ");
-      if (type === "immovable" && !o.title_document)
+      if (form === "immovable" && !o.title_document)
         warnings.push(
           "ไม่มีข้อมูลหนังสือสำคัญ โปรดตรวจว่ากรณีนี้ต้องระบุหรือไม่",
         );
-      if (d.status === "disposed")
-        warnings.push("โปรดตรวจข้อมูลจำหน่ายกับหลักฐานอนุมัติ");
+      if (d.status === "disposed" && !d.disposal_date)
+        warnings.push("จำหน่ายออกแล้วแต่ยังไม่ได้ระบุวันที่จำหน่าย");
       const description =
         o.description ||
         [
           d.name,
           d.description,
-          type === "movable" ? `จำนวน ${d.quantity} ${d.unit}` : "",
+          form === "movable" ? `จำนวน ${d.quantity} ${d.unit}` : "",
         ]
           .filter(Boolean)
           .join("\n");
       const remarks = [
         o.remarks || d.notes,
         d.acquisition_method === "donated" && d.source
-          ? `ผู้ถวาย / แหล่งที่มา: ${d.source}`
+          ? `ผู้ถวาย: ${d.source}`
+          : "",
+        form === "immovable" &&
+        d.acquisition_method === "purchased" &&
+        d.value !== null
+          ? `ราคา ${Number(d.value).toLocaleString("en-US")} บาท`
           : "",
       ]
         .filter(Boolean)
         .join("\n");
-      // Donated estimated value never silently becomes the official purchase-price cell.
+      // Manual p.210: purchase price per unit, "-" when donated or unknown.
+      // A donated estimated value never silently becomes the purchase price.
+      const money = (n: number) =>
+        n.toLocaleString("en-US", {
+          minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+          maximumFractionDigits: 2,
+        });
       const price =
         d.acquisition_method === "purchased" && d.value !== null
-          ? Number(d.value).toLocaleString("th-TH", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })
-          : "";
+          ? money(Number(d.value))
+          : "-";
       const first =
-        type === "movable"
+        form === "movable"
           ? [
               o.registration_number || d.code,
               beDate(o.registration_date),
@@ -133,12 +165,19 @@ export function registerRows(
               o.title_document || "",
               o.property_location || "",
             ];
-      // No inference of disposal from ordinary status/location changes.
+      const disposal =
+        d.status === "disposed"
+          ? [
+              beDate(d.disposal_date),
+              `${d.quantity} ${d.unit}`,
+              disposalReason[d.disposal_reason] || "",
+            ]
+          : ["", "", ""];
       return {
         id: r.id,
         code: d.code,
         warnings,
-        cells: [...first, "", "", "", remarks],
+        cells: [...first, ...disposal, remarks],
       };
     });
 }

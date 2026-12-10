@@ -7,13 +7,12 @@
         "dev": "concurrently \"tsx watch server/index.ts\" \"vite --host 127.0.0.1\"",
         "build": "tsc --noEmit && vite build",
         "start": "tsx server/index.ts",
-        "test": "tsx --test tests/*.test.ts",
+        "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
         "seed": "tsx server/seed.ts",
         "setup:local": "tsx server/setup-local.ts",
         "format": "prettier --write src server shared tests vite.config.ts"
     },
     "dependencies": {
-        "@electric-sql/pglite": "^0.3.0",
         "@fontsource/noto-sans-thai": "^5.2.0",
         "@vitejs/plugin-react": "^4.3.4",
         "bcryptjs": "^3.0.2",
@@ -32,7 +31,9 @@
         "pg": "^8.13.3",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
+        "recharts": "^3.11.3",
         "sharp": "^0.35.5",
+        "sweetalert2": "^11.26.26",
         "zod": "^4.6.7"
     },
     "devDependencies": {

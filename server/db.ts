@@ -1,59 +1,47 @@
 import { project } from "./project.ts";
 import "dotenv/config";
-import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
+// DATA_DIR only holds uploaded files (photos, scans). All records live in PostgreSQL.
 export const dataDir = path.resolve(process.env.DATA_DIR || "data");
 await mkdir(dataDir, { recursive: true });
-const embedded = process.env.DATABASE_URL
-  ? null
-  : new PGlite(path.join(dataDir, "postgres"));
-const pool = process.env.DATABASE_URL
-  ? new pg.Pool({ connectionString: process.env.DATABASE_URL })
-  : null;
+if (!process.env.DATABASE_URL)
+  throw new Error(
+    "ต้องตั้งค่า DATABASE_URL ของ PostgreSQL ในไฟล์ .env (ดู .env.example)",
+  );
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 type Q = { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> };
-export const db: Q = embedded || pool!;
-const migration =
-  (await readFile(new URL("./migrations/001.sql", import.meta.url), "utf8")) +
-  "\n" +
-  (await readFile(
-    new URL("./migrations/002-domain.sql", import.meta.url),
-    "utf8",
-  ));
-if (embedded) await embedded.exec(migration);
-else await pool!.query(migration);
-let tail = Promise.resolve();
+export const db: Q = pool;
+const files = ["001.sql", "002-domain.sql", "003-access-finance.sql"];
+const migration = (
+  await Promise.all(
+    files.map((f) =>
+      readFile(new URL("./migrations/" + f, import.meta.url), "utf8"),
+    ),
+  )
+).join("\n");
+await pool.query(migration);
 export async function transaction<T>(
   tenant: string,
   fn: (q: Q) => Promise<T>,
 ): Promise<T> {
-  const run = async () => {
-    const c = pool ? await pool.connect() : db;
-    try {
-      await c.query("BEGIN");
-      await c.query("SELECT set_config('app.temple_id',$1,true)", [tenant]);
-      const result = await fn(c);
-      await c.query("COMMIT");
-      return result;
-    } catch (e) {
-      await c.query("ROLLBACK");
-      throw e;
-    } finally {
-      if (pool) (c as pg.PoolClient).release();
-    }
-  };
-  if (pool) return run();
-  const job = tail.then(run, run);
-  tail = job.then(
-    () => {},
-    () => {},
-  );
-  return job;
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query("SELECT set_config('app.temple_id',$1,true)", [tenant]);
+    const result = await fn(c);
+    await c.query("COMMIT");
+    return result;
+  } catch (e) {
+    await c.query("ROLLBACK");
+    throw e;
+  } finally {
+    c.release();
+  }
 }
 export async function close() {
-  if (pool) await pool.end();
-  if (embedded) await embedded.close();
+  await pool.end();
 }
 
 await transaction("", async (q) => {
