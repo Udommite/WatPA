@@ -4,7 +4,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { transaction } from "./db.ts";
 import { canRead, canWrite, isAbbot, admin } from "../shared/model.ts";
-import { storeFile } from "./files.ts";
+import { storeFile, removeStored } from "./files.ts";
 export const finance = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -44,13 +44,13 @@ async function ensureDefaults(q: any, temple: string) {
   if (has) return;
   for (const n of incomeCats)
     await q.query(
-      "INSERT INTO fin_categories(id,temple_id,direction,name) VALUES($1,$2,'in',$3)",
-      [randomUUID(), temple, n],
+      "INSERT INTO fin_categories(id,temple_id,direction,name,kind) VALUES($1,$2,'in',$3,$4)",
+      [randomUUID(), temple, n, n.startsWith("เงินยืม") ? "loan" : null],
     );
   for (const n of expenseCats)
     await q.query(
-      "INSERT INTO fin_categories(id,temple_id,direction,name) VALUES($1,$2,'out',$3)",
-      [randomUUID(), temple, n],
+      "INSERT INTO fin_categories(id,temple_id,direction,name,kind) VALUES($1,$2,'out',$3,$4)",
+      [randomUUID(), temple, n, n.startsWith("เงินคืน") ? "repay" : null],
     );
   for (const [kind, name] of accounts)
     await q.query(
@@ -59,7 +59,7 @@ async function ensureDefaults(q: any, temple: string) {
     );
 }
 const entryRows = `
-  SELECT e.*,e.entry_date::text date_text,c.name category_name,a.name account_name,a.kind account_kind,
+  SELECT e.*,e.entry_date::text date_text,c.name category_name,c.kind category_kind,a.name account_name,a.kind account_kind,
     cu.name created_by_name,vu.name verified_by_name,
     (SELECT count(*)::int FROM fin_signatures s WHERE s.entry_id=e.id) sig_count,
     COALESCE((SELECT json_agg(json_build_object('signer',s.signer,'name',su.name,'signed_at',s.signed_at) ORDER BY s.signed_at) FROM fin_signatures s JOIN users su ON su.id=s.user_id WHERE s.entry_id=e.id),'[]') signatures,
@@ -103,10 +103,36 @@ finance.get("/fin/data", async (_req, res) => {
           [u.temple_id],
         )
       ).rows,
+      reports_sent: (
+        await q.query("SELECT period FROM fin_reports_sent WHERE temple_id=$1", [
+          u.temple_id,
+        ])
+      ).rows.map((r: any) => r.period),
     };
   });
+  // A loan is a credit entry; its repayments are debit entries that point back to it.
+  const loans = out.entries
+    .filter((e: any) => e.category_kind === "loan")
+    .map((e: any) => {
+      const repaid = money(
+        out.entries
+          .filter((r: any) => r.loan_entry_id === e.id)
+          .reduce((s: number, r: any) => s + Number(r.amount), 0),
+      );
+      return {
+        id: e.id,
+        entry_date: e.entry_date,
+        detail: e.detail,
+        receipt_no: e.receipt_no,
+        account_name: e.account_name,
+        amount: money(e.amount),
+        repaid,
+        outstanding: money(Number(e.amount) - repaid),
+      };
+    });
   res.json({
     ...out,
+    loans,
     balances: Object.fromEntries(
       out.accounts.map((a: any) => [
         a.id,
@@ -152,6 +178,8 @@ const catBody = z.object({
   direction: z.enum(["in", "out"]),
   name: z.string().trim().min(1).max(100),
   active: z.boolean().default(true),
+  // loan = money borrowed (credit, in); repay = money paid back (debit, out)
+  kind: z.enum(["loan", "repay"]).nullable().optional(),
 });
 finance.post("/fin/categories", async (req, res) => {
   const u = res.locals.user;
@@ -159,9 +187,11 @@ finance.post("/fin/categories", async (req, res) => {
   const d = catBody.parse(req.body),
     id = d.id || randomUUID();
   await transaction(u.temple_id, async (q) => {
+    if (d.kind && ((d.kind === "loan") !== (d.direction === "in")))
+      throw fail(400, "เงินยืมต้องเป็นรายรับ และเงินคืนต้องเป็นรายจ่าย");
     await q.query(
-      "INSERT INTO fin_categories(id,temple_id,direction,name,active) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET name=$4,active=$5 WHERE fin_categories.temple_id=$2",
-      [id, u.temple_id, d.direction, d.name, d.active],
+      "INSERT INTO fin_categories(id,temple_id,direction,name,active,kind) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET name=$4,active=$5,kind=CASE WHEN $7::boolean THEN $6 ELSE fin_categories.kind END WHERE fin_categories.temple_id=$2",
+      [id, u.temple_id, d.direction, d.name, d.active, d.kind ?? null, d.kind !== undefined],
     );
   });
   res.json({ id });
@@ -176,8 +206,14 @@ const entryBody = z.object({
   receipt_kind: z.enum(["receipt", "invoice", "voucher"]),
   receipt_no: z.string().trim().max(60).default(""),
   needs_signatures: z.boolean().default(false),
+  loan_entry_id: z.string().uuid().nullable().default(null),
 });
-async function check(q: any, temple: string, d: z.infer<typeof entryBody>) {
+async function check(
+  q: any,
+  temple: string,
+  d: z.infer<typeof entryBody>,
+  selfId: string | null = null,
+) {
   const acc = (
     await q.query(
       "SELECT kind,active FROM fin_accounts WHERE id=$1 AND temple_id=$2",
@@ -186,7 +222,7 @@ async function check(q: any, temple: string, d: z.infer<typeof entryBody>) {
   ).rows[0];
   const cat = (
     await q.query(
-      "SELECT direction,active FROM fin_categories WHERE id=$1 AND temple_id=$2",
+      "SELECT direction,active,kind FROM fin_categories WHERE id=$1 AND temple_id=$2",
       [d.category_id, temple],
     )
   ).rows[0];
@@ -195,6 +231,18 @@ async function check(q: any, temple: string, d: z.infer<typeof entryBody>) {
     throw new Error("หมวดหมู่ไม่ตรงกับประเภทรายการ");
   if (d.receipt_kind !== "voucher" && !d.receipt_no)
     throw new Error("กรุณากรอกเลขที่เอกสาร");
+  if (cat.kind === "repay") {
+    if (!d.loan_entry_id) throw new Error("กรุณาเลือกรายการเงินยืมที่ชำระคืน");
+    const loan = (
+      await q.query(
+        "SELECT e.amount,(SELECT COALESCE(sum(r.amount),0) FROM fin_entries r WHERE r.loan_entry_id=e.id AND r.id<>COALESCE($3::uuid,'00000000-0000-0000-0000-000000000000')) repaid FROM fin_entries e JOIN fin_categories c ON c.id=e.category_id WHERE e.id=$1 AND e.temple_id=$2 AND c.kind='loan'",
+        [d.loan_entry_id, temple, selfId],
+      )
+    ).rows[0];
+    if (!loan) throw new Error("ไม่พบรายการเงินยืมที่เลือก");
+    if (money(d.amount) > money(Number(loan.amount) - Number(loan.repaid)))
+      throw new Error("ยอดคืนมากกว่ายอดเงินยืมที่ค้างอยู่");
+  } else if (d.loan_entry_id) throw new Error("ระบุเงินยืมได้เฉพาะรายการเงินคืน");
   return acc.kind === "bank" && d.direction === "out"
     ? true
     : d.needs_signatures;
@@ -219,6 +267,7 @@ const snap = (e: any) => ({
   amount: money(e.amount),
   receipt_kind: e.receipt_kind,
   receipt_no: e.receipt_no,
+  loan_entry_id: e.loan_entry_id ?? null,
 });
 const log = (q: any, u: any, id: string, action: string, note: string, b: any, a: any) =>
   q.query(
@@ -238,8 +287,8 @@ finance.post("/fin/entries", async (req, res) => {
         ? await nextVoucher(q, u.temple_id, d.entry_date)
         : d.receipt_no;
     await q.query(
-      "INSERT INTO fin_entries(id,temple_id,account_id,direction,entry_date,category_id,detail,amount,receipt_kind,receipt_no,needs_signatures,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)",
-      [id, u.temple_id, d.account_id, d.direction, d.entry_date, d.category_id, d.detail, d.amount, d.receipt_kind, no, needs, u.id],
+      "INSERT INTO fin_entries(id,temple_id,account_id,direction,entry_date,category_id,detail,amount,receipt_kind,receipt_no,needs_signatures,created_by,updated_by,loan_entry_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13)",
+      [id, u.temple_id, d.account_id, d.direction, d.entry_date, d.category_id, d.detail, d.amount, d.receipt_kind, no, needs, u.id, d.loan_entry_id],
     );
     await log(q, u, id, "create", "", null, { ...d, receipt_no: no });
     return { id, receipt_no: no };
@@ -258,7 +307,18 @@ finance.put("/fin/entries/:id", async (req, res) => {
       await q.query("SELECT *,entry_date::text date_text FROM fin_entries WHERE id=$1 AND temple_id=$2 FOR UPDATE", [id, u.temple_id])
     ).rows[0];
     if (!old) throw fail(404, "ไม่พบรายการ");
-    const needs = await check(q, u.temple_id, d);
+    const needs = await check(q, u.temple_id, d, id);
+    // A loan that already has repayments must stay a loan for at least that amount.
+    const repaid = Number(
+      (
+        await q.query(
+          "SELECT COALESCE(sum(amount),0) n FROM fin_entries WHERE loan_entry_id=$1 AND temple_id=$2",
+          [id, u.temple_id],
+        )
+      ).rows[0].n,
+    );
+    if (repaid > 0 && (d.direction !== "in" || d.amount < repaid))
+      throw fail(409, "รายการนี้มีการชำระคืนแล้ว แก้เป็นยอดต่ำกว่ายอดที่คืนไม่ได้");
     const no =
       d.receipt_kind === "voucher" && old.receipt_kind === "voucher"
         ? old.receipt_no
@@ -272,8 +332,8 @@ finance.put("/fin/entries/:id", async (req, res) => {
     if (moneyChanged)
       await q.query("DELETE FROM fin_signatures WHERE entry_id=$1 AND temple_id=$2", [id, u.temple_id]);
     await q.query(
-      "UPDATE fin_entries SET account_id=$3,direction=$4,entry_date=$5,category_id=$6,detail=$7,amount=$8,receipt_kind=$9,receipt_no=$10,needs_signatures=$11,edited=true,updated_by=$12,updated_at=now() WHERE id=$1 AND temple_id=$2",
-      [id, u.temple_id, d.account_id, d.direction, d.entry_date, d.category_id, d.detail, d.amount, d.receipt_kind, no, needs, u.id],
+      "UPDATE fin_entries SET account_id=$3,direction=$4,entry_date=$5,category_id=$6,detail=$7,amount=$8,receipt_kind=$9,receipt_no=$10,needs_signatures=$11,loan_entry_id=$13,edited=true,updated_by=$12,updated_at=now() WHERE id=$1 AND temple_id=$2",
+      [id, u.temple_id, d.account_id, d.direction, d.entry_date, d.category_id, d.detail, d.amount, d.receipt_kind, no, needs, u.id, d.loan_entry_id],
     );
     await log(q, u, id, "edit", note + (moneyChanged ? " (ล้างลายเซ็นเดิมเพราะเปลี่ยนจำนวนเงินหรือบัญชี)" : ""), snap(old), { ...d, receipt_no: no });
   });
@@ -366,5 +426,119 @@ finance.post("/fin/statements", upload.single("file"), async (req, res) => {
       [randomUUID(), u.temple_id, d.account_id, d.month, stored.id, d.closing_balance, u.id],
     );
   });
+  res.json({ ok: true });
+});
+
+// ---- Reminders: mark a report as sent (or undo it) ----
+const period = z.string().regex(/^(month:\d{4}-\d{2}|year:\d{4})$/);
+finance.post("/fin/reports-sent", async (req, res) => {
+  const u = res.locals.user;
+  if (!canWrite(u, "finance")) throw fail(403, "ไม่มีสิทธิ์");
+  const p = z.object({ period }).parse(req.body).period;
+  await transaction(u.temple_id, (q) =>
+    q.query(
+      "INSERT INTO fin_reports_sent(temple_id,period,sent_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+      [u.temple_id, p, u.id],
+    ),
+  );
+  res.json({ ok: true });
+});
+finance.delete("/fin/reports-sent/:period", async (req, res) => {
+  const u = res.locals.user;
+  if (!admin(u)) throw fail(403, "เฉพาะผู้ดูแลระบบ");
+  const p = period.parse(req.params.period);
+  await transaction(u.temple_id, (q) =>
+    q.query("DELETE FROM fin_reports_sent WHERE temple_id=$1 AND period=$2", [u.temple_id, p]),
+  );
+  res.json({ ok: true });
+});
+
+// ---- Admin deletes. Anything that others depend on is refused with a reason. ----
+const uuid = (v: unknown) => z.string().uuid().parse(v);
+finance.delete("/fin/accounts/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = uuid(req.params.id);
+  if (!admin(u)) throw fail(403, "เฉพาะผู้ดูแลระบบ");
+  await transaction(u.temple_id, async (q) => {
+    const n = Number(
+      (await q.query("SELECT count(*) n FROM fin_entries WHERE account_id=$1 AND temple_id=$2", [id, u.temple_id])).rows[0].n,
+    );
+    const s = Number(
+      (await q.query("SELECT count(*) n FROM fin_statements WHERE account_id=$1 AND temple_id=$2", [id, u.temple_id])).rows[0].n,
+    );
+    if (n || s)
+      throw fail(409, `ลบไม่ได้ เพราะมีรายการ ${n} รายการและ Statement ${s} ไฟล์ใช้บัญชีนี้อยู่ ให้ปิดใช้งานแทน`);
+    if (!(await q.query("SELECT 1 FROM fin_accounts WHERE id=$1 AND temple_id=$2", [id, u.temple_id])).rows.length) throw fail(404, "ไม่พบบัญชี");
+    await q.query("DELETE FROM fin_accounts WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+  });
+  res.json({ ok: true });
+});
+finance.delete("/fin/categories/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = uuid(req.params.id);
+  if (!admin(u)) throw fail(403, "เฉพาะผู้ดูแลระบบ");
+  await transaction(u.temple_id, async (q) => {
+    const n = Number(
+      (await q.query("SELECT count(*) n FROM fin_entries WHERE category_id=$1 AND temple_id=$2", [id, u.temple_id])).rows[0].n,
+    );
+    if (n) throw fail(409, `ลบไม่ได้ เพราะมีรายการ ${n} รายการใช้หมวดหมู่นี้อยู่ ให้ปิดใช้งานแทน`);
+    await q.query("DELETE FROM fin_categories WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+  });
+  res.json({ ok: true });
+});
+// Deleting an entry keeps a copy of it in the history table.
+finance.delete("/fin/entries/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = uuid(req.params.id);
+  if (!admin(u)) throw fail(403, "เฉพาะผู้ดูแลระบบ");
+  const note = z.string().max(1000).parse(req.body?.note ?? "");
+  const gone: string[] = [];
+  await transaction(u.temple_id, async (q) => {
+    const e = (
+      await q.query("SELECT *,entry_date::text date_text FROM fin_entries WHERE id=$1 AND temple_id=$2 FOR UPDATE", [id, u.temple_id])
+    ).rows[0];
+    if (!e) throw fail(404, "ไม่พบรายการ");
+    const kids = Number(
+      (await q.query("SELECT count(*) n FROM fin_entries WHERE loan_entry_id=$1 AND temple_id=$2", [id, u.temple_id])).rows[0].n,
+    );
+    if (kids) throw fail(409, `ลบไม่ได้ เพราะมีการชำระคืน ${kids} รายการอ้างถึงเงินยืมนี้ ให้ลบรายการคืนก่อน`);
+    for (const f of (
+      await q.query("SELECT id FROM stored_files WHERE owner_kind='fin_entry' AND owner_id=$1 AND temple_id=$2", [id, u.temple_id])
+    ).rows)
+      gone.push(f.id);
+    await q.query("DELETE FROM stored_files WHERE owner_kind='fin_entry' AND owner_id=$1 AND temple_id=$2", [id, u.temple_id]);
+    await q.query("DELETE FROM fin_signatures WHERE entry_id=$1 AND temple_id=$2", [id, u.temple_id]);
+    await q.query("DELETE FROM fin_entries WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+    await log(q, u, id, "delete", note, { ...snap(e), receipt_no: e.receipt_no }, null);
+  });
+  for (const f of gone) await removeStored(u.temple_id, f);
+  res.json({ ok: true });
+});
+finance.delete("/fin/files/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = uuid(req.params.id);
+  if (!admin(u)) throw fail(403, "เฉพาะผู้ดูแลระบบ");
+  await transaction(u.temple_id, async (q) => {
+    const f = (await q.query("SELECT * FROM stored_files WHERE id=$1 AND temple_id=$2 AND owner_kind='fin_entry'", [id, u.temple_id])).rows[0];
+    if (!f) throw fail(404, "ไม่พบไฟล์");
+    await q.query("DELETE FROM stored_files WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+    await log(q, u, f.owner_id, "detach", f.name, null, null);
+  });
+  await removeStored(u.temple_id, id);
+  res.json({ ok: true });
+});
+finance.delete("/fin/statements/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = uuid(req.params.id);
+  if (!admin(u)) throw fail(403, "เฉพาะผู้ดูแลระบบ");
+  let file = "";
+  await transaction(u.temple_id, async (q) => {
+    const s = (await q.query("SELECT * FROM fin_statements WHERE id=$1 AND temple_id=$2", [id, u.temple_id])).rows[0];
+    if (!s) throw fail(404, "ไม่พบ Statement");
+    file = s.file_id;
+    await q.query("DELETE FROM fin_statements WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+    await q.query("DELETE FROM stored_files WHERE id=$1 AND temple_id=$2", [file, u.temple_id]);
+  });
+  await removeStored(u.temple_id, file);
   res.json({ ok: true });
 });

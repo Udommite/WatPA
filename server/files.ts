@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { dataDir } from "./db.ts";
 import { canRead, type Module } from "../shared/model.ts";
@@ -59,4 +59,8 @@ export async function readStored(q: Q, u: any, id: string) {
       path.join(dataDir, "objects", u.temple_id, id + ".bin"),
     ),
   };
+}
+// Remove the bytes of a deleted file (rows are deleted by the caller).
+export async function removeStored(temple: string, id: string) {
+  await rm(path.join(dataDir, "objects", temple, id + ".bin"), { force: true });
 }

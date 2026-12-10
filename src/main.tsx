@@ -107,7 +107,7 @@ function App() {
     [conflict, setConflict] = useState<Operation | null>(null),
     [selected, setSelected] = useState<string[]>([]),
     [showValue, setShowValue] = useState(false),
-    [memberOpen, setMemberOpen] = useState(false);
+    [memberOpen, setMemberOpen] = useState<any>(false);
   const refresh = async () => {
     setData(await store.rows());
     setPictures(await store.photos());
@@ -718,7 +718,9 @@ function App() {
           {page === 5 && (
             <Inventory
               assets={assets}
-              sessions={data.filter((r) => r.kind === "inventory")}
+              sessions={data.filter((r) => r.kind === "inventory" && !r.deleted_at)}
+              isAdmin={admin(user)}
+              onChanged={sync}
               save={save}
               run={run}
               canEdit={mayWriteAssets}
@@ -773,14 +775,15 @@ function App() {
                     </button>
                   </div>
                   {memberOpen && (
-                    <Modal title="เพิ่มผู้ใช้" narrow onClose={() => setMemberOpen(false)}>
+                    <Modal title={memberOpen === true ? "เพิ่มผู้ใช้" : "แก้ไขสิทธิ์ผู้ใช้"} narrow onClose={() => setMemberOpen(false)}>
                   <form
                     
                     onSubmit={(e) => {
                       e.preventDefault();
                       const form = e.currentTarget;
                       const f = new FormData(form);
-                      const d = {
+                      const edit = memberOpen !== true ? memberOpen : null;
+                      const d: any = {
                         name: String(f.get("name")),
                         email: String(f.get("email")),
                         password: String(f.get("password")),
@@ -788,9 +791,13 @@ function App() {
                         modules: f.getAll("modules").map(String),
                         signer: String(f.get("signer") || "") || null,
                       };
+                      if (edit) {
+                        delete d.email;
+                        d.active = edit.id === user.id ? true : f.get("active") === "on";
+                      }
                       void run(async () => {
-                        await store.api("/members", {
-                          method: "POST",
+                        await store.api(edit ? "/members/" + edit.id : "/members", {
+                          method: edit ? "PUT" : "POST",
                           body: JSON.stringify(d),
                         });
                         setMembers(await store.api("/members"));
@@ -799,25 +806,31 @@ function App() {
                   >
                     <label>
                       ชื่อผู้ใช้
-                      <input name="name" required autoFocus />
+                      <input name="name" required autoFocus defaultValue={memberOpen.name || ""} />
                     </label>
+                    {memberOpen === true ? (
+                      <label>
+                        อีเมล
+                        <input name="email" type="email" required />
+                      </label>
+                    ) : (
+                      <p className="hint">{memberOpen.email}</p>
+                    )}
                     <label>
-                      อีเมล
-                      <input name="email" type="email" required />
-                    </label>
-                    <label>
-                      รหัสผ่านเริ่มต้น (อย่างน้อย 12 ตัวอักษร)
+                      {memberOpen === true
+                        ? "รหัสผ่านเริ่มต้น (อย่างน้อย 12 ตัวอักษร)"
+                        : "ตั้งรหัสผ่านใหม่ (เว้นว่างถ้าไม่เปลี่ยน)"}
                       <input
                         name="password"
                         type="password"
                         minLength={12}
-                        required
+                        required={memberOpen === true}
                         autoComplete="new-password"
                       />
                     </label>
                     <label>
                       สิทธิ์
-                    <select name="role">
+                    <select name="role" defaultValue={memberOpen.role || "editor"}>
                       <option value="editor">
                         ผู้บันทึกข้อมูล
                       </option>
@@ -839,7 +852,9 @@ function App() {
                             type="checkbox"
                             name="modules"
                             value={m}
-                            defaultChecked
+                            defaultChecked={
+                              memberOpen === true || (memberOpen.modules || []).includes(m)
+                            }
                           />
                           {moduleLabels[m]}
                         </label>
@@ -847,7 +862,7 @@ function App() {
                     </fieldset>
                     <label>
                       ผู้ลงนามการเงิน
-                    <select name="signer">
+                    <select name="signer" defaultValue={memberOpen.signer || ""}>
                       <option value="">ไม่ใช่ผู้ลงนามการเงิน</option>
                       <option value="treasurer">ลงนามในฐานะไวยาวัจกร</option>
                       <option value="delegate">
@@ -855,11 +870,17 @@ function App() {
                       </option>
                     </select>
                     </label>
+                    {memberOpen !== true && memberOpen.id !== user.id && (
+                      <label className="check">
+                        <input type="checkbox" name="active" defaultChecked={memberOpen.active} />
+                        เปิดใช้งานบัญชีนี้
+                      </label>
+                    )}
                     <div className="form-actions">
                       <button type="button" onClick={() => setMemberOpen(false)}>
                         ยกเลิก
                       </button>
-                      <button className="primary">เพิ่มผู้ใช้</button>
+                      <button className="primary">{memberOpen === true ? "เพิ่มผู้ใช้" : "บันทึก"}</button>
                     </div>
                   </form>
                     </Modal>
@@ -883,6 +904,7 @@ function App() {
                         {" - "}
                         {m.active ? "ใช้งานอยู่" : "ยกเลิกสิทธิ์แล้ว"}
                       </span>
+                      <button onClick={() => setMemberOpen(m)}>แก้ไขสิทธิ์</button>
                       {m.id !== user.id && m.active && (
                         <button
                           onClick={() =>
@@ -1013,6 +1035,20 @@ function App() {
                     <figcaption>
                       {p.caption || "ภาพทรัพย์สิน"}   {labels[p.status]}
                     </figcaption>
+                    {admin(user) && (
+                      <button
+                        className="danger"
+                        onClick={async () => {
+                          if (!(await confirmDialog("ลบภาพนี้?", { confirmText: "ลบ", danger: true }))) return;
+                          void run(async () => {
+                            await store.removeFile("photo", p.id);
+                            await refresh();
+                          });
+                        }}
+                      >
+                        ลบภาพ
+                      </button>
+                    )}
                     {mayWriteAssets && (
                       <button
                         onClick={() =>
@@ -1107,6 +1143,28 @@ function App() {
                 >
                   แก้ไข / ย้ายสถานที่
                 </button>
+                {admin(user) && (
+                  <button
+                    className="danger"
+                    onClick={async () => {
+                      if (
+                        !(await confirmDialog("ลบทรัพย์สินนี้ออกจากทะเบียน?", {
+                          text: detail.data.code + " " + detail.data.name + " (ประวัติยังเก็บไว้ รหัสนี้จะไม่ถูกนำไปใช้ซ้ำ)",
+                          confirmText: "ลบ",
+                          danger: true,
+                        }))
+                      )
+                        return;
+                      void run(async () => {
+                        await store.api("/records/" + detail.id, { method: "DELETE" });
+                        setDetail(null);
+                        await sync();
+                      });
+                    }}
+                  >
+                    ลบทรัพย์สิน
+                  </button>
+                )}
                 <label>
                   คำบรรยายภาพใหม่
                   <input
@@ -1140,6 +1198,20 @@ function App() {
                     {d.name}
                   </a>{" "}
                     {labels[d.status]}
+                  {admin(user) && (
+                    <button
+                      className="danger"
+                      onClick={async () => {
+                        if (!(await confirmDialog("ลบเอกสารนี้?", { text: d.name, confirmText: "ลบ", danger: true }))) return;
+                        void run(async () => {
+                          await store.removeFile("document", d.id);
+                          await refresh();
+                        });
+                      }}
+                    >
+                      ลบ
+                    </button>
+                  )}
                 </p>
               ))}
             {mayWriteAssets && (
@@ -1757,7 +1829,7 @@ function Taxonomy({
     </section>
   );
 }
-function Inventory({ assets, sessions, save, run, canEdit }: any) {
+function Inventory({ assets, sessions, save, run, canEdit, isAdmin, onChanged }: any) {
   const [active, setActive] = useState<any>(null),
     [name, setName] = useState(""),
     [items, setItems] = useState<any>({}),
@@ -1896,6 +1968,21 @@ function Inventory({ assets, sessions, save, run, canEdit }: any) {
                   : "บันทึกและปิดรอบตรวจนับ"}
               </button>
             ))}
+          {isAdmin && active.id && (
+            <button
+              className="danger"
+              onClick={async () => {
+                if (!(await confirmDialog("ลบรอบตรวจนับนี้?", { text: active.data.name, confirmText: "ลบ", danger: true }))) return;
+                void run(async () => {
+                  await store.api("/records/" + active.id, { method: "DELETE" });
+                  setActive(null);
+                  await onChanged();
+                });
+              }}
+            >
+              ลบรอบตรวจนับ
+            </button>
+          )}
           <button onClick={() => setActive(null)}>กลับ</button>
         </>
       )}

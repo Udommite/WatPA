@@ -209,3 +209,90 @@ test("locations can be deleted by admin only while unused", async () => {
   assert.ok(snap.find((r: any) => r.id === parent).deleted_at);
   assert.equal((await call("DELETE", "/records/" + parent, "admin")).status, 404);
 });
+
+test("loans: repayment must point at a loan and cannot exceed what is owed", async () => {
+  const s = await setup();
+  const loanCat = s.d.categories.find((c: any) => c.kind === "loan"),
+    repayCat = s.d.categories.find((c: any) => c.kind === "repay");
+  assert.ok(loanCat && repayCat);
+  const loan = await call("POST", "/fin/entries", "treasurer", entry(s.d, s.cash, loanCat, { direction: "in", amount: 1000, receipt_no: "L1", detail: "ยืมค่าซ่อม" }));
+  assert.equal(loan.status, 200);
+  const pay = (amount: number, loan_entry_id: string | null, no: string) =>
+    call("POST", "/fin/entries", "treasurer", entry(s.d, s.cash, repayCat, { amount, loan_entry_id, receipt_no: no }));
+  assert.equal((await pay(100, null, "R0")).status, 400);
+  assert.equal((await pay(1500, loan.data.id, "R1")).status, 400);
+  const ok = await pay(400, loan.data.id, "R2");
+  assert.equal(ok.status, 200);
+  assert.equal((await pay(700, loan.data.id, "R3")).status, 400);
+  const l = (await call("GET", "/fin/data", "viewer")).data.loans.find((x: any) => x.id === loan.data.id);
+  assert.equal(l.repaid, 400);
+  assert.equal(l.outstanding, 600);
+  // A loan with repayments cannot be deleted until the repayment is removed.
+  assert.equal((await call("DELETE", "/fin/entries/" + loan.data.id, "admin")).status, 409);
+  assert.equal((await call("DELETE", "/fin/entries/" + ok.data.id, "treasurer")).status, 403);
+  assert.equal((await call("DELETE", "/fin/entries/" + ok.data.id, "admin")).status, 200);
+  assert.equal((await call("DELETE", "/fin/entries/" + loan.data.id, "admin")).status, 200);
+  const h = (await call("GET", "/fin/entries/" + loan.data.id + "/history", "admin")).data;
+  assert.equal(h.at(-1).action, "delete");
+});
+test("report-sent marks are saved and only admin can undo", async () => {
+  assert.equal((await call("POST", "/fin/reports-sent", "viewer", { period: "month:2026-03" })).status, 403);
+  assert.equal((await call("POST", "/fin/reports-sent", "treasurer", { period: "month:2026-03" })).status, 200);
+  assert.equal((await call("POST", "/fin/reports-sent", "treasurer", { period: "bad" })).status, 400);
+  assert.ok((await call("GET", "/fin/data", "viewer")).data.reports_sent.includes("month:2026-03"));
+  assert.equal((await call("DELETE", "/fin/reports-sent/month:2026-03", "treasurer")).status, 403);
+  assert.equal((await call("DELETE", "/fin/reports-sent/month:2026-03", "admin")).status, 200);
+});
+test("admin deletes accounts and categories only when unused", async () => {
+  const s = await setup();
+  const acc = await call("POST", "/fin/accounts", "admin", { kind: "bank", name: "บัญชีลบ", opening_balance: 0 });
+  const cat = await call("POST", "/fin/categories", "admin", { direction: "out", name: "หมวดลบ" });
+  const used = await call("POST", "/fin/entries", "treasurer", entry(s.d, { id: acc.data.id }, { id: cat.data.id }, { receipt_no: "D1" }));
+  assert.equal(used.status, 200);
+  assert.equal((await call("DELETE", "/fin/accounts/" + acc.data.id, "admin")).status, 409);
+  assert.equal((await call("DELETE", "/fin/categories/" + cat.data.id, "admin")).status, 409);
+  assert.equal((await call("DELETE", "/fin/accounts/" + acc.data.id, "treasurer")).status, 403);
+  assert.equal((await call("DELETE", "/fin/entries/" + used.data.id, "admin")).status, 200);
+  assert.equal((await call("DELETE", "/fin/accounts/" + acc.data.id, "admin")).status, 200);
+  assert.equal((await call("DELETE", "/fin/categories/" + cat.data.id, "admin")).status, 200);
+  assert.equal((await call("DELETE", "/fin/categories/" + cat.data.id, "admin")).status, 200);
+});
+test("admin deletes attachments and archive documents", async () => {
+  const s = await setup();
+  const r = await call("POST", "/fin/entries", "treasurer", entry(s.d, s.cash, s.out, { receipt_no: "F1" }));
+  const f = new FormData();
+  f.append("file", new Blob([Buffer.from("%PDF-1.4\n%x\n")], { type: "application/pdf" }), "a.pdf");
+  const up = await call("POST", `/fin/entries/${r.data.id}/files`, "treasurer", f);
+  assert.equal((await call("DELETE", "/fin/files/" + up.data.id, "treasurer")).status, 403);
+  assert.equal((await call("DELETE", "/fin/files/" + up.data.id, "admin")).status, 200);
+  assert.equal((await call("GET", "/files/" + up.data.id, "admin")).status, 404);
+  const g = new FormData();
+  g.append("year", "2570");
+  g.append("title", "ลบได้");
+  g.append("file", new Blob([Buffer.from("%PDF-1.4\n%y\n")], { type: "application/pdf" }), "b.pdf");
+  const doc = await call("POST", "/archive", "abbot", g);
+  assert.equal((await call("DELETE", "/archive/" + doc.data.id, "treasurer")).status, 403);
+  assert.equal((await call("DELETE", "/archive/" + doc.data.id, "admin")).status, 200);
+  assert.equal((await call("GET", "/archive?year=2570", "admin")).data.length, 0);
+});
+test("admin edits an existing member's role, systems and signer", async () => {
+  const members = (await call("GET", "/members", "admin")).data;
+  const t = members.find((m: any) => m.email === "assetsonly@test.local");
+  assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 403);
+  const body = { name: "แม่ชีนัท", role: "editor", modules: ["assets", "finance"], signer: "delegate", active: true };
+  assert.equal((await call("PUT", "/members/" + t.id, "treasurer", body)).status, 403);
+  assert.equal((await call("PUT", "/members/" + t.id, "admin", body)).status, 200);
+  // Changing rights ends the member's sessions: they must sign in again.
+  assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 401);
+  cookies.assetsonly = (await call("POST", "/login", "", { email: "assetsonly@test.local", password: "integration-password" })).cookie;
+  assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 200);
+  const after = (await call("GET", "/members", "admin")).data.find((m: any) => m.id === t.id);
+  assert.equal(after.name, "แม่ชีนัท");
+  assert.equal(after.signer, "delegate");
+  const me = members.find((m: any) => m.email === "admin@test.local");
+  assert.equal((await call("PUT", "/members/" + me.id, "admin", { ...body, role: "viewer" })).status, 400);
+  assert.equal((await call("PUT", "/members/" + me.id, "admin", { ...body, role: "temple_admin", active: false })).status, 400);
+  // Switch the account off, then on again.
+  assert.equal((await call("PUT", "/members/" + t.id, "admin", { ...body, active: false })).status, 200);
+  assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 401);
+});

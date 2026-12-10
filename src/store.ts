@@ -290,6 +290,13 @@ export async function addDocument(asset_id: string, file: File) {
     next_attempt: 0,
   });
 }
+// Admin deletes a photo or PDF on the server, then forgets the local copy.
+export async function removeFile(kind: "photo" | "document", id: string) {
+  await api("/" + (kind === "photo" ? "images/" : "documents/") + id, {
+    method: "DELETE",
+  });
+  await del(kind + ":" + id);
+}
 export async function addPhoto(asset_id: string, file: File, caption: string) {
   allowed();
   const bitmap = await createImageBitmap(file);
@@ -444,6 +451,14 @@ export async function sync(onUpdate: () => void = () => {}) {
       const snap = await api("/snapshot");
       for (const row of snap.records)
         if (!pending.has(row.id)) await put("record:" + row.id, row);
+      // Files an admin deleted elsewhere disappear from this device too.
+      const gone = async (kind: string, local: any[], server: any[]) => {
+        const ids = new Set(server.map((i: any) => i.id));
+        for (const f of local)
+          if (f.status === "synced" && !ids.has(f.id)) await del(kind + f.id);
+      };
+      await gone("photo:", await photos(), snap.images);
+      await gone("document:", await documents(), snap.documents || []);
       for (const img of snap.images) {
         if (await get("photo:" + img.id)) continue;
         const response = await fetch("/api/images/" + img.id);

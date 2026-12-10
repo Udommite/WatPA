@@ -7,7 +7,7 @@ import cookieParser from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import multer from "multer";
 import sharp from "sharp";
@@ -538,6 +538,38 @@ app.post("/api/members", async (req, res) => {
   });
   res.json({ id });
 });
+// Change the name, role, systems or signer of an existing member (and optionally reset the password).
+app.put("/api/members/:id", async (req, res) => {
+  const u = res.locals.user,
+    id = z.string().uuid().parse(req.params.id);
+  if (!admin(u)) return res.sendStatus(403);
+  const d = z
+    .object({
+      name: z.string().trim().min(1).max(200),
+      role: z.enum(roles).refine((r) => r !== "super_admin"),
+      modules: z.array(z.enum(modules)).default([...modules]),
+      signer: z.enum(["treasurer", "delegate"]).nullable().default(null),
+      active: z.boolean().default(true),
+      password: z.string().min(12).max(200).optional().or(z.literal("")),
+    })
+    .parse(req.body);
+  if (id === u.id && (!d.active || !admin(d.role)))
+    throw Object.assign(new Error("ไม่สามารถลดสิทธิ์หรือปิดบัญชีของตัวเองได้"), { status: 400 });
+  await transaction(u.temple_id, async (q) => {
+    const m = await q.query(
+      "UPDATE temple_memberships SET role=$3,modules=$4,signer=$5,active=$6 WHERE temple_id=$1 AND user_id=$2 RETURNING role",
+      [u.temple_id, id, d.role, JSON.stringify(d.modules), d.signer, d.active],
+    );
+    if (!m.rows.length) throw Object.assign(new Error("ไม่พบผู้ใช้"), { status: 404 });
+    await q.query("UPDATE users SET name=$2 WHERE id=$1", [id, d.name]);
+    if (d.password)
+      await q.query("UPDATE users SET password_hash=$2 WHERE id=$1", [id, await bcrypt.hash(d.password, 12)]);
+    // Role, systems or password changed: make them sign in again so the new rights apply.
+    if (id !== u.id)
+      await q.query("DELETE FROM sessions WHERE temple_id=$1 AND user_id=$2", [u.temple_id, id]);
+  });
+  res.json({ ok: true });
+});
 app.post("/api/members/:id/revoke", async (req, res) => {
   const u = res.locals.user,
     id = z.string().uuid().parse(req.params.id);
@@ -567,11 +599,43 @@ app.delete("/api/records/:id", async (req, res) => {
   await transaction(u.temple_id, async (q) => {
     const r = (
       await q.query(
-        "SELECT * FROM records WHERE id=$1 AND temple_id=$2 AND kind IN ('category','location') AND deleted_at IS NULL FOR UPDATE",
+        "SELECT * FROM records WHERE id=$1 AND temple_id=$2 AND kind IN ('category','location','asset','inventory') AND deleted_at IS NULL FOR UPDATE",
         [id, u.temple_id],
       )
     ).rows[0];
     if (!r) throw Object.assign(new Error("ไม่พบรายการ"), { status: 404 });
+    // Assets and inventory rounds are removed (soft) without any "in use" check;
+    // their photos, documents and history stay on the server for the audit trail.
+    if (r.kind === "asset" || r.kind === "inventory") {
+      if (r.kind === "asset") {
+        const open = Number(
+          (
+            await q.query(
+              "SELECT count(*) n FROM records WHERE temple_id=$1 AND kind='inventory' AND deleted_at IS NULL AND data->>'status'='open' AND data->'items' ? $2",
+              [u.temple_id, id],
+            )
+          ).rows[0].n,
+        );
+        if (open)
+          throw Object.assign(
+            new Error(`ลบไม่ได้ เพราะอยู่ในรอบตรวจนับที่ยังไม่ปิด ${open} รอบ`),
+            { status: 409 },
+          );
+        await q.query("UPDATE assets SET deleted_at=now() WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+      } else {
+        await q.query("DELETE FROM inventory_session_items WHERE session_id=$1 AND temple_id=$2", [id, u.temple_id]);
+        await q.query("DELETE FROM inventory_sessions WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
+      }
+      await q.query(
+        "UPDATE records SET deleted_at=now(),revision=revision+1,updated_by=$3,updated_at=now() WHERE id=$1 AND temple_id=$2",
+        [id, u.temple_id, u.id],
+      );
+      await q.query(
+        "INSERT INTO asset_audit_logs(id,temple_id,entity_id,user_id,action,before_data,after_data) VALUES($1,$2,$3,$4,'delete',$5,NULL)",
+        [randomUUID(), u.temple_id, id, u.id, JSON.stringify(r.data)],
+      );
+      return;
+    }
     const col = r.kind === "category" ? "category_id" : "location_id";
     const used = Number(
       (
@@ -630,6 +694,28 @@ app.delete("/api/records/:id", async (req, res) => {
   });
   res.json({ ok: true });
 });
+// Admin removes one photo or PDF of an asset (rows and bytes).
+for (const [route, table, ext] of [
+  ["images", "asset_images", ["webp", "-thumb.webp"]],
+  ["documents", "asset_documents", ["pdf"]],
+] as const) {
+  app.delete("/api/" + route + "/:id", async (req, res) => {
+    const u = res.locals.user,
+      id = z.string().uuid().parse(req.params.id);
+    if (!admin(u)) return res.sendStatus(403);
+    await transaction(u.temple_id, async (q) => {
+      const r = await q.query(`DELETE FROM ${table} WHERE id=$1 AND temple_id=$2 RETURNING asset_id`, [id, u.temple_id]);
+      if (!r.rows.length) throw Object.assign(new Error("ไม่พบไฟล์"), { status: 404 });
+      await q.query(
+        "INSERT INTO asset_audit_logs(id,temple_id,entity_id,user_id,action,before_data,after_data) VALUES($1,$2,$3,$4,'delete_file',$5,NULL)",
+        [randomUUID(), u.temple_id, r.rows[0].asset_id, u.id, JSON.stringify({ kind: route, id })],
+      );
+    });
+    for (const e of ext)
+      await rm(path.join(dataDir, "objects", u.temple_id, id + (e.startsWith("-") ? e : "." + e)), { force: true });
+    res.json({ ok: true });
+  });
+}
 app.use("/api", finance, archive, fileRoutes);
 app.use(express.static(path.resolve("dist")));
 app.get("/{*path}", (_req, res) =>

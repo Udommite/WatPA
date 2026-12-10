@@ -1,6 +1,6 @@
 import Modal from "./Modal";
-import { notify } from "./dialog";
-import { promptDialog } from "./dialog";
+import { notify, promptDialog, confirmDialog } from "./dialog";
+import { reminders } from "../shared/reminders";
 import FileDrop from "./FileDrop";
 import React, { useEffect, useMemo, useState } from "react";
 import { admin, canWrite, isAbbot, signerLabels } from "../shared/model";
@@ -93,6 +93,11 @@ export default function Finance({ user }: { user: any }) {
     } finally {
       setBusy(false);
     }
+  };
+  // Admin-only removal; the server refuses (with a reason) anything others still depend on.
+  const remove = async (path: string, title: string, text: string, done: string) => {
+    if (!(await confirmDialog(title, { text, confirmText: "ลบ", danger: true }))) return;
+    await act(() => store.api(path, { method: "DELETE" }), done);
   };
   const entries: any[] = d?.entries || [];
   const inYear = useMemo(
@@ -237,6 +242,11 @@ export default function Finance({ user }: { user: any }) {
     };
   };
   const base = location.origin + "/fonts/";
+  const firstEntry = entries.length
+    ? entries.reduce((m: string, e: any) => (e.entry_date < m ? e.entry_date : m), entries[0].entry_date)
+    : null;
+  const due = reminders(new Date(), new Set<string>(d.reports_sent || []), firstEntry);
+  const openLoanList = (d.loans || []).filter((l: any) => l.outstanding > 0);
   return (
     <>
       <div className="tabs" role="tablist">
@@ -261,6 +271,91 @@ export default function Finance({ user }: { user: any }) {
       {note && <p role="status">{note}</p>}
       {tab === "ภาพรวม" && (
         <>
+          {due.length > 0 && (
+            <section className="panel reminders" aria-label="กำหนดส่งรายงาน">
+              <h3>กำหนดส่งรายงาน</h3>
+              {due.map((r) => {
+                const [k, v] = r.key.split(":");
+                const label =
+                  k === "month"
+                    ? `รายงานเงินคงเหลือสิ้นเดือน ${thaiMonths[Number(v.slice(5)) - 1]} ${Number(v.slice(0, 4)) + 543}`
+                    : `สรุปบัญชีรายรับ-รายจ่ายประจำปี ${Number(v) + 543}`;
+                return (
+                  <div className={"reminder " + r.level} key={r.key}>
+                    <span>
+                      <strong>{label}</strong>
+                      <small>
+                        กำหนดส่ง {be(r.due)} {" - "}
+                        {r.daysLeft < 0
+                          ? `เลยกำหนด ${-r.daysLeft} วัน`
+                          : r.daysLeft === 0
+                            ? "ครบกำหนดวันนี้"
+                            : `อีก ${r.daysLeft} วัน`}
+                      </small>
+                    </span>
+                    <button
+                      onClick={() => {
+                        if (k === "year") setYear(Number(v) + 543);
+                        else {
+                          setYear(Number(v.slice(0, 4)) + 543);
+                          setMonth(Number(v.slice(5)));
+                        }
+                        setTab("พิมพ์รายงาน");
+                      }}
+                    >
+                      เปิดรายงาน
+                    </button>
+                    {write && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          void act(
+                            () =>
+                              store.api("/fin/reports-sent", {
+                                method: "POST",
+                                body: JSON.stringify({ period: r.key }),
+                              }),
+                            "บันทึกว่าส่งแล้ว",
+                          )
+                        }
+                      >
+                        ส่งแล้ว
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          )}
+          {openLoanList.length > 0 && (
+            <section className="panel">
+              <h3>เงินยืมที่ยังไม่ได้คืน</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>วันที่ยืม</th>
+                      <th>รายละเอียด</th>
+                      <th>ยอดยืม</th>
+                      <th>คืนแล้ว</th>
+                      <th>ค้างคืน</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {openLoanList.map((l: any) => (
+                      <tr key={l.id}>
+                        <td>{be(l.entry_date)}</td>
+                        <td>{l.detail}</td>
+                        <td className="num">{baht(l.amount)}</td>
+                        <td className="num">{baht(l.repaid)}</td>
+                        <td className="num">{baht(l.outstanding)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
           {periodPicker}
           <div className="stats">
             <article>
@@ -351,6 +446,7 @@ export default function Finance({ user }: { user: any }) {
         <>
           {write && (
             <EntryForm
+              loans={d.loans}
               accounts={accounts}
               cats={cats}
               busy={busy}
@@ -442,6 +538,16 @@ export default function Finance({ user }: { user: any }) {
                               <a href={"/api/files/" + f.id} target="_blank" rel="noreferrer">
                                 ไฟล์แนบ: {f.name}
                               </a>
+                              {admin(user) && (
+                                <button
+                                  className="danger"
+                                  onClick={() =>
+                                    void remove("/fin/files/" + f.id, "ลบไฟล์แนบนี้?", f.name, "ลบไฟล์แล้ว")
+                                  }
+                                >
+                                  ลบไฟล์
+                                </button>
+                              )}
                             </small>
                           ))}
                         </td>
@@ -520,6 +626,22 @@ export default function Finance({ user }: { user: any }) {
                               <button onClick={() => setEdit(e)}>แก้ไข</button>
                             </>
                           )}
+                          {admin(user) && (
+                            <button
+                              className="danger"
+                              disabled={busy}
+                              onClick={() =>
+                                void remove(
+                                  "/fin/entries/" + e.id,
+                                  "ลบรายการนี้?",
+                                  `${e.detail} จำนวน ${baht(Number(e.amount))} บาท พร้อมไฟล์แนบและลายเซ็น (ประวัติการลบยังเก็บไว้)`,
+                                  "ลบรายการแล้ว",
+                                )
+                              }
+                            >
+                              ลบ
+                            </button>
+                          )}
                           <button
                             onClick={async () => {
                               if (open === e.id) return setOpen("");
@@ -550,6 +672,8 @@ export default function Finance({ user }: { user: any }) {
                                   unverify: "ยกเลิกการตรวจ",
                                   sign: "ลงนาม",
                                   attach: "แนบไฟล์",
+                                  detach: "ลบไฟล์แนบ",
+                                  delete: "ลบรายการ",
                                 }[h.action as string] || h.action}{" "}
                                 {h.note}
                                 {h.before_data && h.after_data && (
@@ -711,6 +835,16 @@ export default function Finance({ user }: { user: any }) {
                           <a href={"/api/files/" + s.file_id} target="_blank" rel="noreferrer">
                             {s.file_name}
                           </a>
+                          {admin(user) && (
+                            <button
+                              className="danger"
+                              onClick={() =>
+                                void remove("/fin/statements/" + s.id, "ลบ Statement นี้?", s.file_name, "ลบ Statement แล้ว")
+                              }
+                            >
+                              ลบ
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -764,7 +898,7 @@ export default function Finance({ user }: { user: any }) {
         </section>
       )}
       {tab === "ตั้งค่าบัญชี" && admin(user) && (
-        <Setup d={d} act={act} busy={busy} />
+        <Setup d={d} act={act} busy={busy} remove={remove} />
       )}
       {attachFor && (
         <div className="overlay" onClick={() => setAttachFor(null)}>
@@ -798,6 +932,7 @@ export default function Finance({ user }: { user: any }) {
       {edit && (
         <EditDialog
           entry={edit}
+          loans={d.loans}
           accounts={accounts}
           cats={cats}
           onClose={() => setEdit(null)}
@@ -818,6 +953,7 @@ export default function Finance({ user }: { user: any }) {
 }
 function EntryFields({
   init,
+  loans = [],
   accounts,
   cats,
   withNote,
@@ -837,6 +973,7 @@ function EntryFields({
       receipt_kind: "receipt",
       receipt_no: "",
       needs_signatures: false,
+      loan_entry_id: null,
     },
   );
   const [note, setNote] = useState(""),
@@ -844,6 +981,11 @@ function EntryFields({
   const set = (k: string, v: any) => setE({ ...e, [k]: v });
   const acc = accounts.find((a: any) => a.id === e.account_id);
   const forced = acc?.kind === "bank" && e.direction === "out";
+  const cat = cats.find((c: any) => c.id === e.category_id);
+  const repay = cat?.kind === "repay";
+  const openLoans = loans.filter(
+    (l: any) => l.outstanding > 0 || l.id === e.loan_entry_id,
+  );
   return (
     <form
       className="form-grid"
@@ -854,6 +996,7 @@ function EntryFields({
             ...e,
             amount: Number(e.amount),
             needs_signatures: forced || e.needs_signatures,
+            loan_entry_id: repay ? e.loan_entry_id : null,
             ...(withNote ? { note } : {}),
           },
           file,
@@ -917,6 +1060,23 @@ function EntryFields({
             ))}
         </select>
       </label>
+      {repay && (
+        <label>
+          ชำระคืนเงินยืมรายการ
+          <select
+            required
+            value={e.loan_entry_id || ""}
+            onChange={(x) => set("loan_entry_id", x.target.value || null)}
+          >
+            <option value="">เลือกรายการเงินยืม</option>
+            {openLoans.map((l: any) => (
+              <option key={l.id} value={l.id}>
+                {be(l.entry_date)} {l.detail} (ค้าง {baht(l.outstanding)})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label>
         รายละเอียด
         <input
@@ -993,7 +1153,7 @@ function EntryFields({
     </form>
   );
 }
-function EntryForm({ accounts, cats, busy, onSave }: any) {
+function EntryForm({ accounts, cats, loans, busy, onSave }: any) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -1005,6 +1165,7 @@ function EntryForm({ accounts, cats, busy, onSave }: any) {
       {open && (
         <Modal title="บันทึกรายการใหม่" onClose={() => setOpen(false)}>
           <EntryFields
+            loans={loans}
             accounts={accounts}
             cats={cats}
             withFile
@@ -1019,7 +1180,7 @@ function EntryForm({ accounts, cats, busy, onSave }: any) {
     </>
   );
 }
-function EditDialog({ entry, accounts, cats, onClose, onSave }: any) {
+function EditDialog({ entry, loans, accounts, cats, onClose, onSave }: any) {
   return (
     <div className="overlay">
       <section className="modal">
@@ -1035,7 +1196,9 @@ function EditDialog({ entry, accounts, cats, onClose, onSave }: any) {
             receipt_kind: entry.receipt_kind,
             receipt_no: entry.receipt_no,
             needs_signatures: entry.needs_signatures,
+            loan_entry_id: entry.loan_entry_id || null,
           }}
+          loans={loans}
           accounts={accounts}
           cats={cats}
           withNote
@@ -1047,7 +1210,7 @@ function EditDialog({ entry, accounts, cats, onClose, onSave }: any) {
     </div>
   );
 }
-function Setup({ d, act, busy }: any) {
+function Setup({ d, act, busy, remove }: any) {
   const [acct, setAcct] = useState<any>(null), // account row, "new", or null
     [catOpen, setCatOpen] = useState(false);
   const saveAccount = (ev: React.FormEvent<HTMLFormElement>) => {
@@ -1107,6 +1270,17 @@ function Setup({ d, act, busy }: any) {
                   </td>
                   <td>
                     <button onClick={() => setAcct(a)}>แก้ไข</button>
+                    {a.kind === "bank" && (
+                      <button
+                        className="danger"
+                        disabled={busy}
+                        onClick={() =>
+                          void remove("/fin/accounts/" + a.id, "ลบบัญชีนี้?", a.name, "ลบบัญชีแล้ว")
+                        }
+                      >
+                        ลบ
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -1202,6 +1376,15 @@ function Setup({ d, act, busy }: any) {
               }
             >
               {c.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={() =>
+                void remove("/fin/categories/" + c.id, "ลบหมวดหมู่นี้?", c.name, "ลบหมวดหมู่แล้ว")
+              }
+            >
+              ลบ
             </button>
           </div>
         ))}

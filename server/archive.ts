@@ -4,7 +4,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { transaction } from "./db.ts";
 import { canRead, canWrite, isAbbot } from "../shared/model.ts";
-import { storeFile, readStored } from "./files.ts";
+import { storeFile, readStored, removeStored } from "./files.ts";
 export const archive = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -71,12 +71,20 @@ archive.delete("/archive/:id", async (req, res) => {
   if (!isAbbot(u))
     return res.status(403).json({ error: "เฉพาะเจ้าอาวาสหรือผู้ดูแลระบบ" });
   const id = z.string().uuid().parse(req.params.id);
+  let file = "";
   await transaction(u.temple_id, async (q) => {
-    await q.query("DELETE FROM archive_docs WHERE id=$1 AND temple_id=$2", [
-      id,
-      u.temple_id,
-    ]);
+    const r = await q.query(
+      "DELETE FROM archive_docs WHERE id=$1 AND temple_id=$2 RETURNING file_id",
+      [id, u.temple_id],
+    );
+    file = r.rows[0]?.file_id || "";
+    if (file)
+      await q.query("DELETE FROM stored_files WHERE id=$1 AND temple_id=$2", [
+        file,
+        u.temple_id,
+      ]);
   });
+  if (file) await removeStored(u.temple_id, file);
   res.json({ ok: true });
 });
 export const files = Router();

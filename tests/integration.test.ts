@@ -413,3 +413,30 @@ test("idempotency key reuse cannot mutate payload; unfinished inventory cannot c
     400,
   );
 });
+
+const del = (url: string, cookie: string) =>
+  fetch(base + url, { method: "DELETE", headers: { "x-watassets": "1", cookie } });
+test("admin deletes photos, assets and inventory rounds; others cannot", async () => {
+  const photo = (await request("/snapshot")).data.images[0];
+  assert.equal((await del("/images/" + photo.id, adminCookie)).status, 200);
+  assert.equal((await request("/snapshot")).data.images.length, 0);
+  assert.equal((await del("/images/" + photo.id, adminCookie)).status, 404);
+
+  const round = randomUUID();
+  assert.equal(
+    (
+      await request(
+        "/sync",
+        op("inventory", { name: "รอบลบ", location_id: null, status: "open", items: { [assetId]: { result: "expected", note: "" } } }, round),
+      )
+    ).status,
+    200,
+  );
+  // An asset in an unfinished round cannot be removed.
+  assert.equal((await del("/records/" + assetId, adminCookie)).status, 409);
+  assert.equal((await del("/records/" + round, adminCookie)).status, 200);
+  assert.equal((await del("/records/" + assetId, adminCookie)).status, 200);
+  const rows = (await request("/snapshot")).data.records;
+  assert.ok(rows.find((r: any) => r.id === assetId).deleted_at);
+  assert.ok(rows.find((r: any) => r.id === round).deleted_at);
+});
