@@ -1284,7 +1284,7 @@ export default function Finance({ user }: { user: any }) {
     </Stack>
   );
 }
-const nativeSel = { select: { native: true } } as const;
+const nativeSel = { select: { native: true }, inputLabel: { shrink: true } } as const;
 function EntryFields({
   init,
   loans = [],

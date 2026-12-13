@@ -99,7 +99,7 @@ export default function Reports({
             label="ประเภททรัพย์สิน"
             value={type}
             onChange={(e) => setType(e.target.value as RegisterType)}
-            slotProps={{ select: { native: true } }}
+            slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
             fullWidth
           >
             {(Object.keys(registerNames) as RegisterType[]).map((t) => (

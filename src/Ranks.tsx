@@ -240,7 +240,7 @@ export default function Ranks({
               label="ยศ"
               value={pick}
               onChange={(e) => setPick(e.target.value)}
-              slotProps={{ select: { native: true } }}
+              slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
             >
               {ranks.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -375,7 +375,7 @@ function RankDialog({
           label="ผู้ลงนามการเงิน (ถอนเงินต้องลงนาม 2 ใน 3 คน)"
           name="signer"
           defaultValue={edit?.signer || ""}
-          slotProps={{ select: { native: true } }}
+          slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
         >
           <option value="">ไม่ใช่ผู้ลงนาม</option>
           <option value="abbot">ลงนามในฐานะเจ้าอาวาส</option>
