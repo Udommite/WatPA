@@ -1,5 +1,6 @@
 import { templates, registerRows, formOf } from "../shared/reports";
 import type { ReportInput } from "./report-engine";
+import { thaiBahtText } from "./thai-baht";
 
 // Office of Buddhism forms (คู่มือไวยาวัจกร, PDF p.218 and p.227) rendered as HTML and
 // turned into PDF by the browser's print engine. Font follows the forms exactly:
@@ -240,28 +241,43 @@ export function balanceReportHtml(
   );
 }
 
-// Payment voucher (ใบสำคัญรับเงิน) for purchases without a receipt. The date is the day the
-// entry was recorded, so it stays the same however late the signatures come.
+// Payment voucher (ใบสำคัญรับเงิน), laid out like the temple's paper form. The date is the
+// day the entry was recorded and is printed in every date spot, so it stays the same however
+// late the signatures come. The payee's own details are left blank for handwriting.
 export function voucherHtml(
   temple: string,
   fontBase: string,
   v: { no: string; date: string; detail: string; amount: number; category: string; direction: string },
 ) {
-  const months = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
   const [y, m, d] = v.date.split("-").map(Number);
-  const css = `.c{text-align:center;margin:0}
-.box{border:1px solid #000;padding:4mm;margin-top:6mm}
-.sig{display:flex;gap:6mm;margin-top:14mm;break-inside:avoid}
-.sg{flex:1;text-align:center}.sg .ln{margin-top:8mm}`;
+  const when = `${d}/${m}/${y + 543}`;
+  const [baht, satang] = split(v.amount);
+  const rows = Array.from({ length: 10 }, (_, i) =>
+    i === 0
+      ? `<tr><td>1</td><td class="l">${esc(v.detail)}</td><td class="r">${baht}</td><td>${satang === "-" ? "-" : satang}</td></tr>`
+      : `<tr><td>&nbsp;</td><td></td><td></td><td></td></tr>`,
+  ).join("");
+  const css = `@page{size:A4 portrait;margin:15mm}
+.r0{text-align:right;margin:0 0 3mm}.ln{display:inline-block;border-bottom:1px dotted #000;min-width:50mm}
+.g{margin-top:4mm}.g th,.g td{border:1px solid #000;padding:1.2mm 2mm;text-align:center;font-weight:400}
+.g td.l{text-align:left}.g td.r{text-align:right}.g tr:not(:first-child) td{border-top:1px dotted #000}
+.sg{margin:8mm 0 0 auto;width:90mm;text-align:center}.sg div{margin-top:1.5mm}p{margin:3mm 0}`;
   return page(
     "ใบสำคัญรับเงิน " + v.no,
-    `<h1 class="title">ใบสำคัญ${v.direction === "in" ? "รับ" : "จ่าย"}เงิน</h1>
-<p class="c">วัด ${esc(shortName(temple))}</p>
-<p style="text-align:right">เลขที่ ${esc(v.no)}<br>วันที่ ${d} ${months[m - 1]} พ.ศ. ${y + 543}</p>
-<div class="box"><p>รายการ ${esc(v.detail)}</p><p>หมวดหมู่ ${esc(v.category)}</p>
-<p>จำนวนเงิน ${split(v.amount).join(".")} บาท</p>
-<p>ชื่อผู้รับเงิน ${dots(60)}</p><p>เลขบัตรประจำตัวประชาชน ${dots(45)}</p></div>
-<div class="sig"><div class="sg"><div>ผู้รับเงิน</div><div class="ln">ลงชื่อ${dots(30)}</div></div><div class="sg"><div>ไวยาวัจกร</div><div class="ln">ลงชื่อ${dots(30)}</div></div><div class="sg"><div>เจ้าอาวาส</div><div class="ln">ลงชื่อ${dots(30)}</div></div></div>`,
+    `<h1 class="title" style="margin-bottom:8mm">ใบสำคัญรับเงิน</h1>
+<p class="r0">เลขที่ ${esc(v.no)}</p>
+<p class="r0">วันที่ ${when}</p>
+<p>ข้าพเจ้า <span class="ln" style="min-width:75mm">&nbsp;</span> เลขประจำตัวประชาชน <span class="ln" style="min-width:50mm">&nbsp;</span></p>
+<p>อยู่บ้านเลขที่ <span class="ln" style="min-width:140mm">&nbsp;</span></p>
+<p>เบอร์โทร. <span class="ln">&nbsp;</span></p>
+<p>ได้รับเงินจาก วัด${esc(shortName(temple))} ดังรายการต่อไปนี้</p>
+<table class="g"><colgroup><col style="width:14%"><col><col style="width:16%"><col style="width:10%"></colgroup>
+<thead><tr><th rowspan="2">ลำดับที่</th><th rowspan="2">รายการ</th><th colspan="2">จำนวนเงิน</th></tr><tr><th>บาท</th><th>ส.ต.</th></tr></thead>
+<tbody>${rows}</tbody></table>
+<p>รวมเป็นเงินทั้งสิ้น ${baht}${satang === "-" ? "" : "." + satang} บาท</p>
+<p style="text-align:center">( ${esc(thaiBahtText(v.amount))} )</p>
+<div class="sg"><div>ผู้รับเงิน ${dots(40)}</div><div>( ${dots(38)} )</div><div>วันที่ ${when}</div></div>
+<div class="sg" style="margin-top:12mm"><div>ผู้จ่ายเงิน ${dots(40)}</div><div>( ${dots(38)} )</div><div>วันที่ ${when}</div></div>`,
     css,
     fontBase,
   );
