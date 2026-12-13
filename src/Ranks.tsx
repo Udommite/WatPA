@@ -65,7 +65,7 @@ function Holders({ people, onOpen }: { people: any[]; onOpen: (m: any) => void }
   if (!people.length)
     return (
       <Typography variant="body2" color="text.secondary">
-        ยังไม่มีผู้ถือยศนี้
+        ยังไม่มีผู้ถือบทบาทนี้
       </Typography>
     );
   const list = all ? people : people.slice(0, SHOWN);
@@ -127,12 +127,12 @@ export default function Ranks({
     <Stack spacing={2}>
       <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", gap: 1 }}>
         <Typography variant="h3" sx={{ flex: 1 }}>
-          ผู้ใช้งานและยศ
+          ผู้ใช้งานและบทบาท
         </Typography>
       </Stack>
       <Tabs value={tab} onChange={(_, v) => setTab(v)}>
         <Tab label={`สมาชิก (${members.filter((m) => m.active).length})`} />
-        <Tab label={`ยศและสิทธิ์ (${ranks.length})`} />
+        <Tab label={`บทบาทและสิทธิ์ (${ranks.length})`} />
         <Tab label="ข้อมูลวัด" />
       </Tabs>
 
@@ -167,7 +167,7 @@ export default function Ranks({
                 />
                 <Chip
                   sx={{ mr: 5 }}
-                  label={m.active ? m.rank_name || "ยังไม่มียศ" : "ปิดใช้งาน"}
+                  label={m.active ? m.rank_name || "ยังไม่มีบทบาท" : "ปิดใช้งาน"}
                   color={m.active ? "primary" : "default"}
                   variant={m.active ? "filled" : "outlined"}
                 />
@@ -181,7 +181,7 @@ export default function Ranks({
         <>
           <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
             <Button variant="contained" startIcon={<AddIcon />} onClick={() => setRank(true)}>
-              เพิ่มยศ
+              เพิ่มบทบาท
             </Button>
           </Stack>
           <Grid container spacing={2}>
@@ -206,7 +206,7 @@ export default function Ranks({
                     </Typography>
                     <Abilities permissions={r.permissions} />
                     <Typography variant="subtitle2" sx={{ mt: 1.5, mb: 0.75 }}>
-                      ผู้ถือยศนี้
+                      ผู้ถือบทบาทนี้
                     </Typography>
                     <Holders
                       people={members.filter((m) => m.rank_id === r.id)}
@@ -214,21 +214,21 @@ export default function Ranks({
                     />
                   </CardContent>
                   <CardActions sx={{ justifyContent: "flex-end" }}>
-                    <Tooltip title="แก้ไขยศ">
-                      <IconButton aria-label={"แก้ไขยศ " + r.name} onClick={() => setRank(r)}>
+                    <Tooltip title="แก้ไขบทบาท">
+                      <IconButton aria-label={"แก้ไขบทบาท " + r.name} onClick={() => setRank(r)}>
                         <EditOutlined />
                       </IconButton>
                     </Tooltip>
-                    <Tooltip title="ลบยศ">
+                    <Tooltip title="ลบบทบาท">
                       <IconButton
                         color="error"
-                        aria-label={"ลบยศ " + r.name}
+                        aria-label={"ลบบทบาท " + r.name}
                         onClick={async () => {
-                          if (!(await confirmDialog("ลบยศนี้?", { text: r.name, confirmText: "ลบ", danger: true }))) return;
+                          if (!(await confirmDialog("ลบบทบาทนี้?", { text: r.name, confirmText: "ลบ", danger: true }))) return;
                           void run(async () => {
                             await store.api("/ranks/" + r.id, { method: "DELETE" });
                             await load();
-                            void notify("ลบยศแล้ว");
+                            void notify("ลบบทบาทแล้ว");
                           });
                         }}
                       >
@@ -282,7 +282,7 @@ export default function Ranks({
             />
             <TextField
               select
-              label="ยศ"
+              label="บทบาท"
               value={pick}
               onChange={(e) => setPick(e.target.value)}
               slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
@@ -296,7 +296,7 @@ export default function Ranks({
             {picked && (
               <Paper variant="outlined" sx={{ p: 1.5 }}>
                 <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
-                  ยศนี้ทำอะไรได้บ้าง
+                  บทบาทนี้ทำอะไรได้บ้าง
                 </Typography>
                 <Abilities permissions={picked.permissions} />
               </Paper>
@@ -357,7 +357,7 @@ function RankForm({
         <IconButton aria-label="กลับ" onClick={() => void dr.leave(onClose)}>
           <ArrowBackIcon />
         </IconButton>
-        <Typography variant="h3">{edit ? "แก้ไขยศ: " + edit.name : "เพิ่มยศ"}</Typography>
+        <Typography variant="h3">{edit ? "แก้ไขบทบาท: " + edit.name : "เพิ่มบทบาท"}</Typography>
       </Stack>
       {dr.restored && (
         <Alert severity="info" sx={{ mb: 2 }} action={<Button onClick={dr.discardRestored}>ทิ้งแบบร่าง</Button>}>
@@ -388,11 +388,11 @@ function RankForm({
           });
         }}
       >
-        <TextField label="ชื่อยศ" required autoFocus value={v.name} onChange={(e) => set({ name: e.target.value })} />
+        <TextField label="ชื่อบทบาท" required autoFocus value={v.name} onChange={(e) => set({ name: e.target.value })} />
         <TextField label="คำอธิบาย" value={v.description} onChange={(e) => set({ description: e.target.value })} />
         <Box>
           <Typography variant="subtitle1" sx={{ mb: 1 }}>
-            ยศนี้ทำอะไรได้บ้าง
+            บทบาทนี้ทำอะไรได้บ้าง
           </Typography>
           <Grid container spacing={2}>
             {permissionGroups.map((g) => (
@@ -428,7 +428,7 @@ function RankForm({
           <option value="delegate">ลงนามในฐานะผู้ที่เจ้าอาวาสมอบหมาย</option>
         </TextField>
         {edit && edit.members > 0 && (
-          <Alert severity="info">มีสมาชิก {edit.members} คนถือยศนี้ เมื่อบันทึกแล้วเขาต้องเข้าสู่ระบบใหม่เพื่อใช้สิทธิ์ใหม่</Alert>
+          <Alert severity="info">มีสมาชิก {edit.members} คนถือบทบาทนี้ เมื่อบันทึกแล้วเขาต้องเข้าสู่ระบบใหม่เพื่อใช้สิทธิ์ใหม่</Alert>
         )}
         <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
           <Button onClick={() => void dr.leave(onClose)}>ยกเลิก</Button>

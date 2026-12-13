@@ -1,5 +1,5 @@
 import { z } from "zod";
-// Rank (ยศ) system: a member holds one rank, and the rank lists what its holders can do.
+// Rank (บทบาท) system: a member holds one rank, and the rank lists what its holders can do.
 // Anything not listed in the rank is not allowed.
 export const modules = ["assets", "finance", "documents"] as const;
 export type Module = (typeof modules)[number];
@@ -43,7 +43,7 @@ export const permissionGroups: { title: string; items: { key: Permission; label:
     title: "ผู้บริหารและผู้ดูแล",
     items: [
       { key: "review", label: "ตรวจสอบขั้นสุดท้าย", hint: "ตรวจ/แก้ไขรายการบัญชีทุกรายการ จำหน่ายทรัพย์สิน เห็นทรัพย์สินที่ซ่อนจากแบบฟอร์ม ดูประวัติการแก้ไข" },
-      { key: "admin", label: "ผู้ดูแลระบบ", hint: "จัดการผู้ใช้ ยศ ข้อมูลวัด ตั้งค่าบัญชี และลบข้อมูล" },
+      { key: "admin", label: "ผู้ดูแลระบบ", hint: "จัดการผู้ใช้ บทบาท ข้อมูลวัด ตั้งค่าบัญชี และลบข้อมูล" },
     ],
   },
 ];
@@ -69,7 +69,7 @@ export const isTreasurer = (u: Who) => has(u, "treasurer_check");
 export const defaultRanks: { name: string; description: string; permissions: Permission[]; signer: "abbot" | "treasurer" | "delegate" | null }[] = [
   {
     name: "ผู้ดูแลระบบ",
-    description: "ตั้งค่าระบบ จัดการผู้ใช้และยศ ลบข้อมูล",
+    description: "ตั้งค่าระบบ จัดการผู้ใช้และบทบาท ลบข้อมูล",
     permissions: ["assets.read", "assets.write", "finance.read", "finance.write", "documents.read", "documents.write", "review", "treasurer_check", "admin"],
     signer: null,
   },

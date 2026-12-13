@@ -67,7 +67,7 @@ ranksRouter.post("/ranks", async (req, res) => {
     id = randomUUID();
   await transaction(u.temple_id, async (q) => {
     if ((await q.query("SELECT 1 FROM ranks WHERE temple_id=$1 AND name=$2", [u.temple_id, d.name])).rows.length)
-      throw fail(409, "มียศชื่อนี้อยู่แล้ว");
+      throw fail(409, "มีบทบาทชื่อนี้อยู่แล้ว");
     await q.query(
       "INSERT INTO ranks(id,temple_id,name,description,permissions,signer,sort) VALUES($1,$2,$3,$4,$5,$6,(SELECT COALESCE(max(sort),0)+1 FROM ranks WHERE temple_id=$2))",
       [id, u.temple_id, d.name, d.description, JSON.stringify(d.permissions), d.signer],
@@ -82,9 +82,9 @@ ranksRouter.put("/ranks/:id", async (req, res) => {
   const d = rankBody.parse(req.body);
   await transaction(u.temple_id, async (q) => {
     if (!(await q.query("SELECT 1 FROM ranks WHERE id=$1 AND temple_id=$2", [id, u.temple_id])).rows.length)
-      throw fail(404, "ไม่พบยศ");
+      throw fail(404, "ไม่พบบทบาท");
     if ((await q.query("SELECT 1 FROM ranks WHERE temple_id=$1 AND name=$2 AND id<>$3", [u.temple_id, d.name, id])).rows.length)
-      throw fail(409, "มียศชื่อนี้อยู่แล้ว");
+      throw fail(409, "มีบทบาทชื่อนี้อยู่แล้ว");
     if ((await adminsLeft(q, u.temple_id, id, d.permissions.includes("admin"))) < 1)
       throw fail(400, "ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน");
     await q.query(
@@ -105,7 +105,7 @@ ranksRouter.delete("/ranks/:id", async (req, res) => {
   if (!admin(u)) return res.sendStatus(403);
   await transaction(u.temple_id, async (q) => {
     const n = (await q.query("SELECT count(*)::int n FROM temple_memberships WHERE rank_id=$1 AND temple_id=$2", [id, u.temple_id])).rows[0].n;
-    if (n) throw fail(409, `ลบไม่ได้ เพราะมีสมาชิก ${n} คนถือยศนี้อยู่ ให้ย้ายไปยศอื่นก่อน`);
+    if (n) throw fail(409, `ลบไม่ได้ เพราะมีสมาชิก ${n} คนถือบทบาทนี้อยู่ ให้ย้ายไปบทบาทอื่นก่อน`);
     await q.query("DELETE FROM ranks WHERE id=$1 AND temple_id=$2", [id, u.temple_id]);
   });
   res.json({ ok: true });
@@ -128,7 +128,7 @@ ranksRouter.get("/members", async (_req, res) => {
 });
 const rankOf = async (q: Q, temple: string, id: string) => {
   const r = (await q.query("SELECT id,permissions FROM ranks WHERE id=$1 AND temple_id=$2", [id, temple])).rows[0];
-  if (!r) throw fail(400, "ไม่พบยศที่เลือก");
+  if (!r) throw fail(400, "ไม่พบบทบาทที่เลือก");
   return r;
 };
 ranksRouter.post("/members", async (req, res) => {
