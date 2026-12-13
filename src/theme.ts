@@ -71,6 +71,8 @@ export const theme = createTheme({
     MuiTextField: { defaultProps: { variant: "outlined", size: "small", fullWidth: true } },
     MuiOutlinedInput: {
       styleOverrides: {
+        // M3 text field: 56px tall, 16px text, 16px side padding (also for size="small")
+        input: { fontSize: "1rem", padding: "16.5px 16px", height: "1.4375em", "&.MuiInputBase-inputSizeSmall": { padding: "16.5px 16px" } },
         root: {
           borderRadius: 4,
           "& .MuiOutlinedInput-notchedOutline": { borderColor: c.outline },
@@ -81,7 +83,15 @@ export const theme = createTheme({
     },
     // Required fields are not marked with an asterisk; the browser still enforces them.
     MuiFormLabel: { styleOverrides: { asterisk: { display: "none" } } },
-    MuiInputLabel: { styleOverrides: { root: { color: c.onSurfaceVariant } } },
+    MuiSelect: { styleOverrides: { select: { "&&": { padding: "16.5px 40px 16.5px 16px", minHeight: "auto" } } } },
+    MuiInputLabel: {
+      styleOverrides: {
+        root: {
+          color: c.onSurfaceVariant,
+          "&.MuiInputLabel-sizeSmall:not(.MuiInputLabel-shrink)": { transform: "translate(16px, 16px) scale(1)" },
+        },
+      },
+    },
     MuiPaper: {
       styleOverrides: {
         root: { backgroundImage: "none" },
