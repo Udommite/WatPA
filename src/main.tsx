@@ -173,7 +173,7 @@ function App() {
   }, [user, online]);
   // Assets left off the official forms are for the abbot and admins only; this also
   // clears rows an older sync may have left on this device.
-  const seeAll = isAbbot(user);
+  const seeAll = !!user && isAbbot(user);
   const hiddenIds = new Set(
     seeAll
       ? []
