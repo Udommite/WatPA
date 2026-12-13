@@ -77,6 +77,7 @@ const Finance = React.lazy(() => import("./Finance"));
 const Documents = React.lazy(() => import("./Documents"));
 const AuditLog = React.lazy(() => import("./AuditLog"));
 const Ranks = React.lazy(() => import("./Ranks"));
+import Marquee from "./Marquee";
 import "@fontsource/noto-sans-thai/400.css";
 import "@fontsource/noto-sans-thai/500.css";
 import "@fontsource/noto-sans-thai/600.css";
@@ -300,6 +301,10 @@ function App() {
       setSyncing(false);
     }
   };
+  const [pub, setPub] = useState<{ welcome: string }>({ welcome: "ยินดีต้อนรับ" });
+  useEffect(() => {
+    fetch("/api/public").then((r) => r.json()).then(setPub).catch(() => {});
+  }, []);
   useEffect(() => {
     if (!message) return;
     void notify(message, /^เพิ่มรายการ|สำเร็จ|แล้ว$/.test(message) ? "success" : "error");
@@ -457,9 +462,15 @@ function App() {
           }}
         >
           <Stack gap={2}>
-            <Typography variant="h5" component="h1">
-              ระบบบัญชีทรัพย์สินวัด
-            </Typography>
+            <Box sx={{ textAlign: "center", mb: 1 }}>
+              <Typography variant="h2" component="h1" sx={{ fontWeight: 700, color: "primary.main", letterSpacing: 2, fontSize: "3.25rem", lineHeight: 1.1 }}>
+                WatPA
+              </Typography>
+              <Typography variant="h6" sx={{ mt: 1 }}>
+                {pub.welcome}
+              </Typography>
+              <Typography color="text.secondary">กรุณาเข้าสู่ระบบ</Typography>
+            </Box>
             <Tx label="อีเมล" name="email" type="email" required autoComplete="username" />
             <Tx
               label="รหัสผ่าน"
@@ -480,7 +491,7 @@ function App() {
   const navContent = (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <Box sx={{ p: 2 }}>
-        <Typography variant="h6">บัญชีทรัพย์สินวัด</Typography>
+        <Typography variant="h6" sx={{ fontWeight: 700 }}>WatPA</Typography>
         <Typography variant="body2" color="text.secondary">
           {user.temple_name}
         </Typography>
@@ -631,6 +642,7 @@ function App() {
         </Drawer>
       )}
       <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 1.5, sm: 2, md: 3 } }}>
+        <Marquee text={user.temple_profile?.announcement || ""} />
         <Toolbar />
         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 2 }}>
           <Typography variant="h5" component="h1">
@@ -1109,7 +1121,7 @@ function App() {
           </React.Suspense>
         )}
         <Typography component="footer" variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", mt: 3 }}>
-          ระบบบัญชีทรัพย์สินวัด
+          WatPA
         </Typography>
       </Box>
       {edit !== undefined && (

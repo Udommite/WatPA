@@ -90,6 +90,13 @@ app.post("/api/login", loginLimit, async (req, res) => {
     })
     .json({ ok: true });
 });
+// Shown on the sign-in page, before anyone is signed in.
+app.get("/api/public", async (_req, res) => {
+  const t = (
+    await db.query("SELECT profile FROM temples ORDER BY created_at LIMIT 1")
+  ).rows[0];
+  res.json({ welcome: t?.profile?.welcome || "ยินดีต้อนรับ" });
+});
 app.use("/api", async (req, res, next) => {
   const token = req.cookies.wat_session;
   if (!token) return res.status(401).json({ error: "กรุณาเข้าสู่ระบบ" });
@@ -123,6 +130,8 @@ app.put("/api/temple", async (req, res) => {
       phone: z.string().trim().max(60).default(""),
       abbot_name: z.string().trim().max(200).default(""),
       treasurer_name: z.string().trim().max(200).default(""),
+      welcome: z.string().trim().max(200).default(""),
+      announcement: z.string().trim().max(500).default(""),
     })
     .parse(req.body);
   const { name, ...profile } = d;
@@ -770,5 +779,5 @@ app.use((err: any, _req: any, res: any, _next: any) => {
   });
 });
 app.listen(Number(process.env.PORT || 3100), "127.0.0.1", () =>
-  console.log("WatAssets: http://127.0.0.1:" + (process.env.PORT || 3100)),
+  console.log("WatPA: http://127.0.0.1:" + (process.env.PORT || 3100)),
 );

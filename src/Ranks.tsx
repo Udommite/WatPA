@@ -96,6 +96,7 @@ export default function Ranks({
       <Tabs value={tab} onChange={(_, v) => setTab(v)}>
         <Tab label={`สมาชิก (${members.filter((m) => m.active).length})`} />
         <Tab label={`ยศและสิทธิ์ (${ranks.length})`} />
+        <Tab label="ใครถือยศนี้บ้าง" />
       </Tabs>
 
       {tab === 0 && (
@@ -198,6 +199,42 @@ export default function Ranks({
         </>
       )}
 
+      {tab === 2 && (
+        <Stack spacing={2}>
+          {ranks.map((r) => {
+            const holders = members.filter((m) => m.rank_id === r.id);
+            return (
+              <Paper key={r.id} variant="outlined" sx={{ p: 2 }}>
+                <Stack direction="row" sx={{ alignItems: "center", gap: 1, mb: 1, flexWrap: "wrap" }}>
+                  <Typography variant="h4" sx={{ flex: 1 }}>
+                    {r.name}
+                  </Typography>
+                  <Chip size="small" label={holders.filter((m) => m.active).length + " คน"} />
+                </Stack>
+                {holders.length ? (
+                  <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+                    {holders.map((m) => (
+                      <Chip
+                        key={m.id}
+                        avatar={<Avatar>{m.name.slice(0, 1)}</Avatar>}
+                        label={m.name}
+                        onClick={() => setMember(m)}
+                        variant={m.active ? "filled" : "outlined"}
+                        sx={m.active ? undefined : { opacity: 0.5, filter: "grayscale(1)" }}
+                      />
+                    ))}
+                  </Stack>
+                ) : (
+                  <Typography variant="body2" color="text.secondary">
+                    ยังไม่มีผู้ถือยศนี้
+                  </Typography>
+                )}
+              </Paper>
+            );
+          })}
+        </Stack>
+      )}
+
       {member && (
         <Modal title={member === true ? "เพิ่มผู้ใช้" : "แก้ไขผู้ใช้"} narrow onClose={() => setMember(null)}>
           <form
@@ -291,6 +328,21 @@ export default function Ranks({
             <TextField label="เบอร์โทร" name="phone" defaultValue={user.temple_profile?.phone || ""} />
             <TextField label="ชื่อเจ้าอาวาส" name="abbot_name" defaultValue={user.temple_profile?.abbot_name || ""} />
             <TextField label="ชื่อไวยาวัจกร" name="treasurer_name" defaultValue={user.temple_profile?.treasurer_name || ""} />
+            <TextField
+              label="ข้อความต้อนรับ (หน้าเข้าสู่ระบบ)"
+              name="welcome"
+              placeholder="ยินดีต้อนรับ"
+              defaultValue={user.temple_profile?.welcome || ""}
+              slotProps={{ htmlInput: { maxLength: 200 } }}
+            />
+            <TextField
+              label="ข้อความวิ่งประกาศ (แสดงด้านบนของระบบ เว้นว่างถ้าไม่ต้องการ)"
+              name="announcement"
+              multiline
+              minRows={2}
+              defaultValue={user.temple_profile?.announcement || ""}
+              slotProps={{ htmlInput: { maxLength: 500 } }}
+            />
             <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
               <Button onClick={() => setTemple(false)}>ยกเลิก</Button>
               <Button type="submit" variant="contained">

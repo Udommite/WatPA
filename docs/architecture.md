@@ -1,4 +1,4 @@
-# WatAssets architecture
+# WatPA architecture
 
 This repository implements the first deployable foundation, with a working early offline synchronization path. It is not a completed implementation of every phase in the product brief.
 

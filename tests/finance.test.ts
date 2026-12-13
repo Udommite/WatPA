@@ -418,3 +418,12 @@ test("audit log: abbot/admin only, searchable and filterable by user and action"
   const page = (await call("GET", "/audit?before=" + encodeURIComponent(all.rows[2].created_at), "abbot")).data;
   assert.ok(page.rows.every((r: any) => r.created_at < all.rows[2].created_at) && page.filters === null);
 });
+
+test("sign-in page text and announcement are set by the admin", async () => {
+  assert.equal((await call("GET", "/public", "")).data.welcome, "ยินดีต้อนรับ");
+  const body = { name: "วัดทดสอบใหม่", welcome: "สาธุ ยินดีต้อนรับ", announcement: "งานกฐินวันเสาร์นี้" };
+  assert.equal((await call("PUT", "/temple", "abbot", body)).status, 403);
+  assert.equal((await call("PUT", "/temple", "admin", body)).status, 200);
+  assert.equal((await call("GET", "/public", "")).data.welcome, "สาธุ ยินดีต้อนรับ");
+  assert.equal((await call("GET", "/me", "viewer")).data.temple_profile.announcement, "งานกฐินวันเสาร์นี้");
+});

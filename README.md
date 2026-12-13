@@ -1,4 +1,4 @@
-# WatAssets — ระบบทะเบียนทรัพย์สินวัด
+# WatPA — ระบบทะเบียนทรัพย์สินวัด
 
 Working Phase 1 foundation: Thai React application, real PostgreSQL persistence, authentication, tenant authorization, editable assets, configurable categories and locations, multiple private photographs, primary photo selection, PDF evidence, movement/edit history, encrypted offline queue, conflict resolution, and basic physical inventory.
 

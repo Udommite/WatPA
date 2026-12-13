@@ -45,7 +45,7 @@ export function reportDefinition(input: ReportInput) {
     pageOrientation: "landscape",
     pageMargins: [26, 30, 26, 38],
     defaultStyle: { font: "THSarabunPSK", fontSize: 16, lineHeight: 1 },
-    info: { title: t.title, subject: t.id, creator: "WatAssets" },
+    info: { title: t.title, subject: t.id, creator: "WatPA" },
     ...(official
       ? {}
       : {
@@ -116,7 +116,7 @@ const dots = (n: number) => ".".repeat(n);
 export async function incomeExpenseXlsx(temple: string) {
   const name = temple.replace(/^วัด\s*/, "").trim();
   const book = new ExcelJS.Workbook();
-  book.creator = "WatAssets";
+  book.creator = "WatPA";
   book.subject = "สรุปบัญชีรายรับ - รายจ่าย (แบบที่ 1 สำหรับวัด)";
   const sheet = book.addWorksheet("สรุปรายรับ-รายจ่าย", {
     pageSetup: {
@@ -291,7 +291,7 @@ export async function photoCatalog(input: ReportInput, photos: any[]) {
       },
     ],
     footer: (p: number, n: number) => ({
-      text: `WatAssets - บัญชีภาพทรัพย์สิน - ${p}/${n}`,
+      text: `WatPA - บัญชีภาพทรัพย์สิน - ${p}/${n}`,
       alignment: "center",
       fontSize: 16,
     }),
@@ -302,7 +302,7 @@ export async function xlsxBuffer(input: ReportInput) {
     official = formOf(input.type) === "movable",
     rows = registerRows(input.records, input.type, input.locationName),
     book = new ExcelJS.Workbook();
-  book.creator = "WatAssets";
+  book.creator = "WatPA";
   book.subject = t.id;
   const sheet = book.addWorksheet("ทะเบียน", {
     pageSetup: {

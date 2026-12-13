@@ -7,8 +7,8 @@ export default defineConfig({
     VitePWA({
       registerType: "prompt",
       manifest: {
-        name: "WatAssets ระบบทะเบียนทรัพย์สินวัด",
-        short_name: "WatAssets",
+        name: "WatPA",
+        short_name: "WatPA",
         lang: "th",
         start_url: "/",
         display: "standalone",
