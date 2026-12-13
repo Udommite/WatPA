@@ -171,7 +171,17 @@ function App() {
     }, 30000);
     return () => clearInterval(timer);
   }, [user, online]);
-  const live = data.filter((r) => !r.deleted_at),
+  // Assets left off the official forms are for the abbot and admins only; this also
+  // clears rows an older sync may have left on this device.
+  const seeAll = isAbbot(user);
+  const hiddenIds = new Set(
+    seeAll
+      ? []
+      : data
+          .filter((r) => r.kind === "asset" && r.data.show_in_form === false)
+          .map((r) => r.id),
+  );
+  const live = data.filter((r) => !r.deleted_at && !hiddenIds.has(r.id)),
     assets = live.filter((r) => r.kind === "asset"),
     cats = live.filter((r) => r.kind === "category"),
     locs = live.filter((r) => r.kind === "location");
@@ -406,6 +416,12 @@ function App() {
                   ["อสังหาริมทรัพย์", assets.filter((a) => a.data.type === "immovable").length],
                   ["รอซ่อมแซม", assets.filter((a) => a.data.status === "repair").length],
                   ["จำหน่ายออกแล้ว", assets.filter((a) => a.data.status === "disposed").length],
+                  ...(seeAll
+                    ? [
+                        ["แสดงในแบบฟอร์มสำนักพุทธ", assets.filter((a) => a.data.show_in_form !== false).length],
+                        ["ซ่อนจากแบบฟอร์ม", assets.filter((a) => a.data.show_in_form === false).length],
+                      ]
+                    : []),
                 ].map(([t, n]) => (
                   <article key={t}>
                     <span>{t}</span>

@@ -60,15 +60,19 @@ async function ensureDefaults(q: any, temple: string) {
 }
 const entryRows = `
   SELECT e.*,e.entry_date::text date_text,c.name category_name,c.kind category_kind,a.name account_name,a.kind account_kind,
-    cu.name created_by_name,vu.name verified_by_name,
+    cu.name created_by_name,vu.name verified_by_name,tu.name treasurer_name,
     (SELECT count(*)::int FROM fin_signatures s WHERE s.entry_id=e.id) sig_count,
     COALESCE((SELECT json_agg(json_build_object('signer',s.signer,'name',su.name,'signed_at',s.signed_at) ORDER BY s.signed_at) FROM fin_signatures s JOIN users su ON su.id=s.user_id WHERE s.entry_id=e.id),'[]') signatures,
     COALESCE((SELECT json_agg(json_build_object('id',f.id,'name',f.name,'mime',f.mime) ORDER BY f.created_at) FROM stored_files f WHERE f.owner_kind='fin_entry' AND f.owner_id=e.id),'[]') files,
     (SELECT h.note FROM fin_history h WHERE h.entry_id=e.id AND h.action='edit' ORDER BY h.created_at DESC LIMIT 1) last_edit_note,
     (SELECT h.created_at FROM fin_history h WHERE h.entry_id=e.id AND h.action='edit' ORDER BY h.created_at DESC LIMIT 1) last_edit_at
   FROM fin_entries e JOIN fin_categories c ON c.id=e.category_id JOIN fin_accounts a ON a.id=e.account_id
-  JOIN users cu ON cu.id=e.created_by LEFT JOIN users vu ON vu.id=e.verified_by
+  JOIN users cu ON cu.id=e.created_by LEFT JOIN users vu ON vu.id=e.verified_by LEFT JOIN users tu ON tu.id=e.treasurer_by
   WHERE e.temple_id=$1`;
+// A new entry is always dated today (Thailand time), so the date on a printed voucher
+// is the day it was recorded, however late the signatures come.
+const todayBkk = () =>
+  new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
 const money = (v: any) => Math.round(Number(v) * 100) / 100;
 // A withdrawal that still lacks two of the three signatures is listed but not counted.
 export const counted = (e: any) => !e.needs_signatures || e.sig_count >= 2;
@@ -199,7 +203,8 @@ finance.post("/fin/categories", async (req, res) => {
 const entryBody = z.object({
   account_id: z.string().uuid(),
   direction: z.enum(["in", "out"]),
-  entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  // The date is set by the server (see todayBkk); only the abbot can change it when editing.
+  entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   category_id: z.string().uuid(),
   detail: z.string().trim().min(1).max(1000),
   amount: z.number().positive().max(999999999999),
@@ -278,7 +283,7 @@ finance.post("/fin/entries", async (req, res) => {
   const u = res.locals.user;
   if (!canWrite(u, "finance"))
     throw fail(403, "ไม่มีสิทธิ์บันทึกบัญชี");
-  const d = entryBody.parse(req.body),
+  const d = { ...entryBody.parse(req.body), entry_date: todayBkk() },
     id = randomUUID();
   const created = await transaction(u.temple_id, async (q) => {
     const needs = await check(q, u.temple_id, d);
@@ -295,11 +300,12 @@ finance.post("/fin/entries", async (req, res) => {
   });
   res.json(created);
 });
-// Only the abbot (or admin) may change an entry, and must say why.
+// The abbot (or admin) may change any entry; a recorder only their own. Both must say why,
+// and every edit sends the entry back to be checked again from the start.
 finance.put("/fin/entries/:id", async (req, res) => {
   const u = res.locals.user,
     id = z.string().uuid().parse(req.params.id);
-  if (!isAbbot(u)) throw fail(403, "เฉพาะเจ้าอาวาสเท่านั้นที่แก้ไขรายการได้");
+  if (!canWrite(u, "finance")) throw fail(403, "ไม่มีสิทธิ์แก้ไขรายการ");
   const body = entryBody.extend({ note: z.string().trim().min(1, "กรุณาเขียนหมายเหตุการแก้ไข").max(1000) }).parse(req.body);
   const { note, ...d } = body;
   await transaction(u.temple_id, async (q) => {
@@ -307,6 +313,10 @@ finance.put("/fin/entries/:id", async (req, res) => {
       await q.query("SELECT *,entry_date::text date_text FROM fin_entries WHERE id=$1 AND temple_id=$2 FOR UPDATE", [id, u.temple_id])
     ).rows[0];
     if (!old) throw fail(404, "ไม่พบรายการ");
+    if (!isAbbot(u) && old.created_by !== u.id)
+      throw fail(403, "แก้ไขได้เฉพาะรายการที่ตนเองบันทึก");
+    // Only the abbot can move the date; everyone else keeps the recorded day.
+    d.entry_date = isAbbot(u) ? (d.entry_date ?? old.date_text) : old.date_text;
     const needs = await check(q, u.temple_id, d, id);
     // A loan that already has repayments must stay a loan for at least that amount.
     const repaid = Number(
@@ -323,7 +333,7 @@ finance.put("/fin/entries/:id", async (req, res) => {
       d.receipt_kind === "voucher" && old.receipt_kind === "voucher"
         ? old.receipt_no
         : d.receipt_kind === "voucher"
-          ? await nextVoucher(q, u.temple_id, d.entry_date)
+          ? await nextVoucher(q, u.temple_id, d.entry_date!)
           : d.receipt_no;
     const moneyChanged =
       money(old.amount) !== d.amount ||
@@ -332,10 +342,27 @@ finance.put("/fin/entries/:id", async (req, res) => {
     if (moneyChanged)
       await q.query("DELETE FROM fin_signatures WHERE entry_id=$1 AND temple_id=$2", [id, u.temple_id]);
     await q.query(
-      "UPDATE fin_entries SET account_id=$3,direction=$4,entry_date=$5,category_id=$6,detail=$7,amount=$8,receipt_kind=$9,receipt_no=$10,needs_signatures=$11,loan_entry_id=$13,edited=true,updated_by=$12,updated_at=now() WHERE id=$1 AND temple_id=$2",
+      "UPDATE fin_entries SET account_id=$3,direction=$4,entry_date=$5,category_id=$6,detail=$7,amount=$8,receipt_kind=$9,receipt_no=$10,needs_signatures=$11,loan_entry_id=$13,edited=true,updated_by=$12,updated_at=now(),status='pending',verified_by=NULL,verified_at=NULL,verify_note='',treasurer_by=NULL,treasurer_at=NULL WHERE id=$1 AND temple_id=$2",
       [id, u.temple_id, d.account_id, d.direction, d.entry_date, d.category_id, d.detail, d.amount, d.receipt_kind, no, needs, u.id, d.loan_entry_id],
     );
     await log(q, u, id, "edit", note + (moneyChanged ? " (ล้างลายเซ็นเดิมเพราะเปลี่ยนจำนวนเงินหรือบัญชี)" : ""), snap(old), { ...d, receipt_no: no });
+  });
+  res.json({ ok: true });
+});
+// Step 1: the treasurer checks the entry (cannot edit it).
+finance.post("/fin/entries/:id/treasurer-check", async (req, res) => {
+  const u = res.locals.user,
+    id = z.string().uuid().parse(req.params.id);
+  if (u.signer !== "treasurer" && !admin(u))
+    throw fail(403, "เฉพาะไวยาวัจกรที่ตรวจสอบรายการได้");
+  const on = z.object({ checked: z.boolean() }).parse(req.body).checked;
+  await transaction(u.temple_id, async (q) => {
+    const r = await q.query(
+      "UPDATE fin_entries SET treasurer_by=$3,treasurer_at=$4 WHERE id=$1 AND temple_id=$2 RETURNING id",
+      [id, u.temple_id, on ? u.id : null, on ? new Date() : null],
+    );
+    if (!r.rows.length) throw fail(404, "ไม่พบรายการ");
+    await log(q, u, id, on ? "treasurer_check" : "treasurer_uncheck", "", null, null);
   });
   res.json({ ok: true });
 });

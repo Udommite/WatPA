@@ -137,8 +137,9 @@ test("voucher numbers run per Buddhist year", async () => {
     call("POST", "/fin/entries", "treasurer", entry(s.d, s.cash, s.out, { receipt_kind: "voucher", receipt_no: "" }));
   const a = await mk(),
     b = await mk();
-  assert.equal(a.data.receipt_no, "69/0001");
-  assert.equal(b.data.receipt_no, "69/0002");
+  const yy = String((new Date().getFullYear() + 543) % 100);
+  assert.equal(a.data.receipt_no, yy + "/0001");
+  assert.equal(b.data.receipt_no, yy + "/0002");
 });
 test("bank withdrawals count only after 2 of 3 signatures", async () => {
   const s = await setup();
@@ -154,18 +155,39 @@ test("bank withdrawals count only after 2 of 3 signatures", async () => {
   assert.equal(await bal(), before - 500);
   assert.equal((await call("POST", `/fin/entries/${r.data.id}/sign`, "viewer")).status, 403);
 });
-test("only the abbot edits entries, with a note that others can see", async () => {
+test("edits: abbot any entry, recorder only their own; every edit restarts checking", async () => {
   const s = await setup();
-  const r = await call("POST", "/fin/entries", "treasurer", entry(s.d, s.cash, s.out, { receipt_no: "C1" }));
-  const edit = { ...entry(s.d, s.cash, s.out, { receipt_no: "C1", amount: 120 }) };
-  assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "treasurer", { ...edit, note: "x" })).status, 403);
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
+  // the recorder cannot choose the date: the server stamps today
+  const r = await call("POST", "/fin/entries", "treasurer", entry(s.d, s.cash, s.out, { receipt_no: "C1", entry_date: "2020-01-01" }));
+  const get = async (id: string) => (await call("GET", "/fin/data", "abbot")).data.entries.find((x: any) => x.id === id);
+  assert.equal((await get(r.data.id)).entry_date, today);
+  const edit = entry(s.d, s.cash, s.out, { receipt_no: "C1", amount: 120, entry_date: "2020-02-02" });
+  // someone else's entry: refused for another recorder, viewer, and without a note
+  assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "delegate", { ...edit, note: "x" })).status, 403);
+  assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "viewer", { ...edit, note: "x" })).status, 403);
   assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "abbot", edit)).status, 400);
-  assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "abbot", { ...edit, note: "แก้ยอดตามใบเสร็จ" })).status, 200);
-  const e = (await call("GET", "/fin/data", "treasurer")).data.entries.find((x: any) => x.id === r.data.id);
-  assert.equal(e.edited, true);
-  assert.match(e.last_edit_note, /^แก้ยอดตามใบเสร็จ/);
+  // checked by the treasurer and abbot first
+  assert.equal((await call("POST", `/fin/entries/${r.data.id}/treasurer-check`, "delegate", { checked: true })).status, 403);
+  assert.equal((await call("POST", `/fin/entries/${r.data.id}/treasurer-check`, "treasurer", { checked: true })).status, 200);
   assert.equal((await call("POST", `/fin/entries/${r.data.id}/verify`, "treasurer", { status: "verified" })).status, 403);
   assert.equal((await call("POST", `/fin/entries/${r.data.id}/verify`, "abbot", { status: "verified", note: "ตรวจแล้ว" })).status, 200);
+  assert.equal((await get(r.data.id)).status, "verified");
+  // the recorder fixes their own entry: allowed, date stays, both checks are cleared
+  assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "treasurer", { ...edit, note: "พิมพ์ยอดผิด" })).status, 200);
+  let e = await get(r.data.id);
+  assert.equal(e.entry_date, today);
+  assert.equal(Number(e.amount), 120);
+  assert.equal(e.status, "pending");
+  assert.equal(e.treasurer_by, null);
+  assert.equal(e.verified_by, null);
+  assert.match(e.last_edit_note, /^พิมพ์ยอดผิด/);
+  // the abbot may edit anything, including the date, and that also clears checks
+  assert.equal((await call("POST", `/fin/entries/${r.data.id}/verify`, "abbot", { status: "verified" })).status, 200);
+  assert.equal((await call("PUT", `/fin/entries/${r.data.id}`, "abbot", { ...edit, note: "แก้วันที่", entry_date: "2026-01-02" })).status, 200);
+  e = await get(r.data.id);
+  assert.equal(e.entry_date, "2026-01-02");
+  assert.equal(e.status, "pending");
 });
 test("archive search by year and keyword", async () => {
   const send = async (year: string, title: string) => {
@@ -295,4 +317,34 @@ test("admin edits an existing member's role, systems and signer", async () => {
   // Switch the account off, then on again.
   assert.equal((await call("PUT", "/members/" + t.id, "admin", { ...body, active: false })).status, 200);
   assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 401);
+});
+
+test("assets left off the official forms are hidden from everyone but abbot and admin", async () => {
+  const send = (who: string, kind: string, id: string, data: any, base = 0) =>
+    call("POST", "/sync", who, { id: randomUUID(), entity_id: id, kind, data, base_revision: base });
+  const cat = randomUUID(), loc = randomUUID(), shown = randomUUID(), secret = randomUUID();
+  assert.equal((await send("admin", "category", cat, { name: "ศาสนวัตถุลับ", type: "movable", parent_id: null, active: true })).status, 200);
+  assert.equal((await send("admin", "location", loc, { name: "ห้องเก็บ", parent_id: null, active: true })).status, 200);
+  const asset = (code: string, show: boolean) => ({
+    code, name: code, type: "movable", category_id: cat, location_id: loc, quantity: 1, unit: "องค์",
+    value: null, acquisition_date: null, acquisition_method: "donated", condition: "good", status: "active", show_in_form: show,
+  });
+  assert.equal((await send("admin", "asset", shown, asset("SHOWN-1", true))).status, 200);
+  assert.equal((await send("admin", "asset", secret, asset("HIDDEN-1", false))).status, 200);
+  const ids = async (who: string) =>
+    (await call("GET", "/snapshot", who)).data.records.filter((r: any) => r.kind === "asset").map((r: any) => r.id);
+  for (const who of ["admin", "abbot"]) assert.deepEqual((await ids(who)).sort(), [shown, secret].sort());
+  // an earlier test switched this editor off; turn the account back on and sign in again
+  const em = (await call("GET", "/members", "admin")).data.find((m: any) => m.email === "assetsonly@test.local");
+  await call("PUT", "/members/" + em.id, "admin", { name: "ผู้บันทึก", role: "editor", modules: ["assets"], signer: null, active: true });
+  cookies.assetsonly = (await call("POST", "/login", "", { email: "assetsonly@test.local", password: "integration-password" })).cookie;
+  assert.deepEqual(await ids("assetsonly"), [shown]);
+  assert.deepEqual(await ids("viewer"), [shown]);
+  assert.equal((await call("GET", "/history/" + secret, "assetsonly")).status, 404);
+  assert.equal((await call("GET", "/history/" + secret, "abbot")).status, 200);
+  // an editor can neither edit the hidden asset nor hide a shown one
+  assert.equal((await send("assetsonly", "asset", secret, { ...asset("HIDDEN-1", true), name: "x" }, 1)).status, 404);
+  const r = await send("assetsonly", "asset", shown, { ...asset("SHOWN-1", false), name: "ชื่อใหม่" }, 1);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.data.show_in_form, true);
 });

@@ -8,6 +8,7 @@ import * as store from "./store";
 import {
   incomeExpenseHtml,
   balanceReportHtml,
+  voucherHtml,
   openPreview,
   type YearSummary,
 } from "./report-html";
@@ -563,6 +564,11 @@ export default function Finance({ user }: { user: any }) {
                           {e.status === "verified"
                             ? "เจ้าอาวาสตรวจแล้ว"
                             : "รอเจ้าอาวาสตรวจ"}
+                          <small>
+                            {e.treasurer_by
+                              ? "ไวยาวัจกรตรวจแล้ว (" + e.treasurer_name + ")"
+                              : "ไวยาวัจกรยังไม่ตรวจ"}
+                          </small>
                           {e.needs_signatures && (
                             <small>
                               ลงนาม {e.sig_count}/2 คน
@@ -623,8 +629,46 @@ export default function Finance({ user }: { user: any }) {
                               >
                                 {e.status === "verified" ? "ยกเลิกการตรวจ" : "ตรวจแล้ว"}
                               </button>
-                              <button onClick={() => setEdit(e)}>แก้ไข</button>
                             </>
+                          )}
+                          {(abbot || (write && e.created_by === user.id)) && (
+                            <button onClick={() => setEdit(e)}>แก้ไข</button>
+                          )}
+                          {(user.signer === "treasurer" || admin(user)) && (
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                void act(
+                                  () =>
+                                    store.api("/fin/entries/" + e.id + "/treasurer-check", {
+                                      method: "POST",
+                                      body: JSON.stringify({ checked: !e.treasurer_by }),
+                                    }),
+                                  e.treasurer_by ? "ยกเลิกการตรวจของไวยาวัจกรแล้ว" : "ไวยาวัจกรตรวจแล้ว",
+                                )
+                              }
+                            >
+                              {e.treasurer_by ? "ยกเลิกตรวจ (ไวยาวัจกร)" : "ไวยาวัจกรตรวจแล้ว"}
+                            </button>
+                          )}
+                          {e.receipt_kind === "voucher" && (
+                            <button
+                              onClick={() =>
+                                openPreview(
+                                  voucherHtml(user.temple_name, base, {
+                                    no: e.receipt_no,
+                                    date: e.entry_date,
+                                    detail: e.detail,
+                                    amount: Number(e.amount),
+                                    category: e.category_name,
+                                    direction: e.direction,
+                                  }),
+                                  "ใบสำคัญ " + e.receipt_no,
+                                )
+                              }
+                            >
+                              พิมพ์ใบสำคัญ
+                            </button>
                           )}
                           {admin(user) && (
                             <button
@@ -673,6 +717,8 @@ export default function Finance({ user }: { user: any }) {
                                   sign: "ลงนาม",
                                   attach: "แนบไฟล์",
                                   detach: "ลบไฟล์แนบ",
+                                  treasurer_check: "ไวยาวัจกรตรวจแล้ว",
+                                  treasurer_uncheck: "ยกเลิกการตรวจของไวยาวัจกร",
                                   delete: "ลบรายการ",
                                 }[h.action as string] || h.action}{" "}
                                 {h.note}
@@ -932,6 +978,7 @@ export default function Finance({ user }: { user: any }) {
       {edit && (
         <EditDialog
           entry={edit}
+          dateEditable={abbot}
           loans={d.loans}
           accounts={accounts}
           cats={cats}
@@ -958,6 +1005,7 @@ function EntryFields({
   cats,
   withNote,
   withFile,
+  dateEditable = false,
   busy,
   submitLabel,
   onSubmit,
@@ -1017,15 +1065,21 @@ function EntryFields({
           </label>
         ))}
       </fieldset>
-      <label>
-        วันที่
-        <input
-          type="date"
-          required
-          value={e.entry_date}
-          onChange={(x) => set("entry_date", x.target.value)}
-        />
-      </label>
+      {dateEditable ? (
+        <label>
+          วันที่
+          <input
+            type="date"
+            required
+            value={e.entry_date}
+            onChange={(x) => set("entry_date", x.target.value)}
+          />
+        </label>
+      ) : (
+        <p className="hint">
+          วันที่ของรายการ: {be(e.entry_date)} (ระบบใส่ให้อัตโนมัติตามวันที่บันทึก)
+        </p>
+      )}
       <label>
         บัญชี
         <select
@@ -1141,7 +1195,7 @@ function EntryFields({
       )}
       {withNote && (
         <label>
-          หมายเหตุการแก้ไข
+          หมายเหตุการแก้ไข (แก้แล้วต้องตรวจสอบใหม่ทั้งหมด)
           <input required value={note} onChange={(x) => setNote(x.target.value)} />
         </label>
       )}
@@ -1180,11 +1234,11 @@ function EntryForm({ accounts, cats, loans, busy, onSave }: any) {
     </>
   );
 }
-function EditDialog({ entry, loans, accounts, cats, onClose, onSave }: any) {
+function EditDialog({ entry, loans, accounts, cats, dateEditable, onClose, onSave }: any) {
   return (
     <div className="overlay">
       <section className="modal">
-        <h2>แก้ไขรายการ (เจ้าอาวาส)</h2>
+        <h2>แก้ไขรายการ</h2>
         <EntryFields
           init={{
             direction: entry.direction,
@@ -1202,6 +1256,7 @@ function EditDialog({ entry, loans, accounts, cats, onClose, onSave }: any) {
           accounts={accounts}
           cats={cats}
           withNote
+          dateEditable={dateEditable}
           submitLabel="บันทึกการแก้ไข"
           onSubmit={(body: any) => onSave(body)}
         />

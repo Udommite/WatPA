@@ -240,6 +240,33 @@ export function balanceReportHtml(
   );
 }
 
+// Payment voucher (ใบสำคัญรับเงิน) for purchases without a receipt. The date is the day the
+// entry was recorded, so it stays the same however late the signatures come.
+export function voucherHtml(
+  temple: string,
+  fontBase: string,
+  v: { no: string; date: string; detail: string; amount: number; category: string; direction: string },
+) {
+  const months = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
+  const [y, m, d] = v.date.split("-").map(Number);
+  const css = `.c{text-align:center;margin:0}
+.box{border:1px solid #000;padding:4mm;margin-top:6mm}
+.sig{display:flex;gap:6mm;margin-top:14mm;break-inside:avoid}
+.sg{flex:1;text-align:center}.sg .ln{margin-top:8mm}`;
+  return page(
+    "ใบสำคัญรับเงิน " + v.no,
+    `<h1 class="title">ใบสำคัญ${v.direction === "in" ? "รับ" : "จ่าย"}เงิน</h1>
+<p class="c">วัด ${esc(shortName(temple))}</p>
+<p style="text-align:right">เลขที่ ${esc(v.no)}<br>วันที่ ${d} ${months[m - 1]} พ.ศ. ${y + 543}</p>
+<div class="box"><p>รายการ ${esc(v.detail)}</p><p>หมวดหมู่ ${esc(v.category)}</p>
+<p>จำนวนเงิน ${split(v.amount).join(".")} บาท</p>
+<p>ชื่อผู้รับเงิน ${dots(60)}</p><p>เลขบัตรประจำตัวประชาชน ${dots(45)}</p></div>
+<div class="sig"><div class="sg"><div>ผู้รับเงิน</div><div class="ln">ลงชื่อ${dots(30)}</div></div><div class="sg"><div>ไวยาวัจกร</div><div class="ln">ลงชื่อ${dots(30)}</div></div><div class="sg"><div>เจ้าอาวาส</div><div class="ln">ลงชื่อ${dots(30)}</div></div></div>`,
+    css,
+    fontBase,
+  );
+}
+
 // Every export opens in a NEW tab as a preview. The tab has a bar with the
 // print / save-as-PDF button; the bar is hidden when printing.
 const bar = (title: string) => `<style>

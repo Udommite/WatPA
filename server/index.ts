@@ -123,32 +123,42 @@ app.get("/api/snapshot", async (_req, res) => {
   const u = res.locals.user;
   if (!canRead(u, "assets"))
     return res.status(403).json({ error: "ไม่มีสิทธิ์ดูทะเบียนทรัพย์สิน" });
+  // Assets left off the Office of Buddhism forms are seen only by the abbot and admins.
+  const all = isAbbot(u);
   res.json(
-    await transaction(u.temple_id, async (q) => ({
-      // Only people who can edit see whether an item is printed on the forms.
-      records: (
-        await q.query(
-          "SELECT * FROM records WHERE temple_id=$1 ORDER BY updated_at",
-          [u.temple_id],
-        )
-      ).rows.map((r: any) => {
-        if (r.kind === "asset" && !canWrite(u, "assets")) {
-          const { show_in_form: _hidden, ...rest } = r.data;
-          return { ...r, data: rest };
-        }
-        return r;
-      }),
-      images: (
-        await q.query("SELECT * FROM asset_images WHERE temple_id=$1", [
-          u.temple_id,
-        ])
-      ).rows,
-      documents: (
-        await q.query("SELECT * FROM asset_documents WHERE temple_id=$1", [
-          u.temple_id,
-        ])
-      ).rows,
-    })),
+    await transaction(u.temple_id, async (q) => {
+      const hidden = new Set<string>(
+        all
+          ? []
+          : (await q.query("SELECT id FROM records WHERE temple_id=$1 AND kind='asset' AND data->>'show_in_form'='false'", [u.temple_id])).rows.map((r: any) => r.id),
+      );
+      return {
+        records: (
+          await q.query(
+            "SELECT * FROM records WHERE temple_id=$1 ORDER BY updated_at",
+            [u.temple_id],
+          )
+        ).rows
+          .filter((r: any) => !hidden.has(r.id))
+          .map((r: any) => {
+            if (r.kind === "asset" && !all) {
+              const { show_in_form: _hidden, ...rest } = r.data;
+              return { ...r, data: rest };
+            }
+            return r;
+          }),
+        images: (
+          await q.query("SELECT * FROM asset_images WHERE temple_id=$1", [
+            u.temple_id,
+          ])
+        ).rows.filter((r: any) => !hidden.has(r.asset_id)),
+        documents: (
+          await q.query("SELECT * FROM asset_documents WHERE temple_id=$1", [
+            u.temple_id,
+          ])
+        ).rows.filter((r: any) => !hidden.has(r.asset_id)),
+      };
+    }),
   );
 });
 const opSchema = z.object({
@@ -205,6 +215,12 @@ app.post("/api/sync", async (req, res) => {
     let data: any = op.data;
     if (op.kind === "asset") {
       data = assetSchema.parse(data);
+      // Only the abbot and admins see or change whether an asset is printed on the forms.
+      if (!isAbbot(u)) {
+        if (old && old.data.show_in_form === false)
+          throw Object.assign(new Error("ไม่พบทรัพย์สิน"), { status: 404 });
+        data.show_in_form = true;
+      }
       if (data.status === "disposed") {
         if (!isAbbot(u))
           throw Object.assign(
@@ -339,9 +355,19 @@ app.post("/api/sync", async (req, res) => {
   });
   res.status(result.status).json(result.body);
 });
+// True when the asset is left off the official forms and the user may not see it.
+const hiddenFrom = async (u: any, assetId: string) =>
+  (
+    await db.query(
+      "SELECT 1 FROM records WHERE id=$1 AND temple_id=$2 AND kind='asset' AND data->>'show_in_form'='false'",
+      [assetId, u.temple_id],
+    )
+  ).rows.length > 0;
 app.get("/api/history/:id", async (req, res) => {
   z.string().uuid().parse(req.params.id);
   const u = res.locals.user;
+  if (!isAbbot(u) && (await hiddenFrom(u, req.params.id)))
+    return res.sendStatus(404);
   res.json(
     await transaction(u.temple_id, async (q) => ({
       audit: (
@@ -424,8 +450,8 @@ app.get("/api/images/:id", async (req, res) => {
     async (q) =>
       (
         await q.query(
-          "SELECT id FROM asset_images WHERE id=$1 AND temple_id=$2",
-          [id, u.temple_id],
+          "SELECT id FROM asset_images WHERE id=$1 AND temple_id=$2 AND ($3::boolean OR asset_id NOT IN (SELECT id FROM records WHERE temple_id=$2 AND kind='asset' AND data->>'show_in_form'='false'))",
+          [id, u.temple_id, isAbbot(u)],
         )
       ).rows.length,
   );
@@ -487,8 +513,8 @@ app.get("/api/documents/:id", async (req, res) => {
     async (q) =>
       (
         await q.query(
-          "SELECT * FROM asset_documents WHERE id=$1 AND temple_id=$2",
-          [id, u.temple_id],
+          "SELECT * FROM asset_documents WHERE id=$1 AND temple_id=$2 AND ($3::boolean OR asset_id NOT IN (SELECT id FROM records WHERE temple_id=$2 AND kind='asset' AND data->>'show_in_form'='false'))",
+          [id, u.temple_id, isAbbot(u)],
         )
       ).rows[0],
   );
