@@ -74,6 +74,12 @@ export function useDraft<T>(draftKey: string | null, initial: T) {
       base.current = JSON.stringify(initial);
       setRestored(false);
     },
+    // Make `v` the new starting point (e.g. the values the server stored after saving).
+    reset: (v: T) => {
+      setValue(v);
+      base.current = JSON.stringify(v);
+      setRestored(false);
+    },
     done: () => {
       if (draftKey) draftStore.clear(draftKey);
     },

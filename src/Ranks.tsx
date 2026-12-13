@@ -469,6 +469,18 @@ function TempleForm({ user, onUser, run }: { user: any; onUser: (u: any) => void
           void run(async () => {
             const r = await store.api("/temple", { method: "PUT", body: JSON.stringify(v) });
             onUser({ ...user, ...r });
+            // Show exactly what the server stored (it trims text) and treat it as the current data.
+            const q = r.temple_profile || {};
+            dr.reset({
+              name: r.temple_name || "",
+              address: q.address || "",
+              phone: q.phone || "",
+              abbot_name: q.abbot_name || "",
+              treasurer_name: q.treasurer_name || "",
+              welcome: q.welcome || "",
+              announcement: q.announcement || "",
+              announcement_on: !!q.announcement_on,
+            });
           }).then((ok) => ok && void notify("บันทึกข้อมูลวัดแล้ว"));
         }}
       >
@@ -487,7 +499,7 @@ function TempleForm({ user, onUser, run }: { user: any; onUser: (u: any) => void
         <Paper variant="outlined" sx={{ p: 2, display: "grid", gap: 1.5 }}>
           <FormControlLabel
             control={<Switch checked={v.announcement_on} onChange={(e) => set({ announcement_on: e.target.checked })} />}
-            label="แสดงข้อความวิ่งประกาศด้านบนของระบบ"
+            label="แสดงข้อความประกาศด้านบนของระบบ"
           />
           <TextField
             label="ข้อความประกาศ"
