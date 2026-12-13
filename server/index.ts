@@ -19,12 +19,11 @@ import {
   isAbbot,
   canRead,
   canWrite,
-  roles,
-  modules,
 } from "../shared/model.ts";
 import { finance } from "./finance.ts";
 import { archive, files as fileRoutes } from "./archive.ts";
 import { applyDefaults } from "./defaults.ts";
+import { ranksRouter } from "./ranks.ts";
 const app = express();
 app.disable("x-powered-by");
 app.use(
@@ -96,7 +95,7 @@ app.use("/api", async (req, res, next) => {
   if (!token) return res.status(401).json({ error: "กรุณาเข้าสู่ระบบ" });
   const user = (
     await db.query(
-      "SELECT u.id,u.name,u.email,s.temple_id,m.role,m.modules,m.signer,t.name temple_name,t.profile temple_profile,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN temple_memberships m ON m.user_id=u.id AND m.temple_id=s.temple_id JOIN temples t ON t.id=s.temple_id WHERE s.token_hash=$1 AND s.expires_at>now() AND m.active=true",
+      "SELECT u.id,u.name,u.email,s.temple_id,r.name rank_name,r.permissions perms,r.signer,t.name temple_name,t.profile temple_profile,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN temple_memberships m ON m.user_id=u.id AND m.temple_id=s.temple_id LEFT JOIN ranks r ON r.id=m.rank_id JOIN temples t ON t.id=s.temple_id WHERE s.token_hash=$1 AND s.expires_at>now() AND m.active=true",
       [hash(token)],
     )
   ).rows[0];
@@ -608,76 +607,6 @@ app.get("/api/documents/:id", async (req, res) => {
       await readFile(path.join(dataDir, "objects", u.temple_id, id + ".pdf")),
     );
 });
-app.get("/api/members", async (_req, res) => {
-  const u = res.locals.user;
-  if (!admin(u)) return res.sendStatus(403);
-  res.json(
-    (
-      await db.query(
-        "SELECT u.id,u.name,u.email,m.role,m.modules,m.signer,m.active FROM users u JOIN temple_memberships m ON m.user_id=u.id WHERE m.temple_id=$1",
-        [u.temple_id],
-      )
-    ).rows,
-  );
-});
-app.post("/api/members", async (req, res) => {
-  const u = res.locals.user;
-  if (!admin(u)) return res.sendStatus(403);
-  const d = z
-    .object({
-      email: z.string().email(),
-      name: z.string().min(1),
-      password: z.string().min(12).max(200),
-      role: z.enum(roles).refine((r) => r !== "super_admin"),
-      modules: z.array(z.enum(modules)).default([...modules]),
-      signer: z.enum(["treasurer", "delegate"]).nullable().default(null),
-    })
-    .parse(req.body);
-  const id = randomUUID();
-  await transaction(u.temple_id, async (q) => {
-    await q.query(
-      "INSERT INTO users(id,email,name,password_hash) VALUES($1,$2,$3,$4)",
-      [id, d.email.toLowerCase(), d.name, await bcrypt.hash(d.password, 12)],
-    );
-    await q.query(
-      "INSERT INTO temple_memberships(temple_id,user_id,role,active,modules,signer) VALUES($1,$2,$3,true,$4,$5)",
-      [u.temple_id, id, d.role, JSON.stringify(d.modules), d.signer],
-    );
-  });
-  res.json({ id });
-});
-// Change the name, role, systems or signer of an existing member (and optionally reset the password).
-app.put("/api/members/:id", async (req, res) => {
-  const u = res.locals.user,
-    id = z.string().uuid().parse(req.params.id);
-  if (!admin(u)) return res.sendStatus(403);
-  const d = z
-    .object({
-      name: z.string().trim().min(1).max(200),
-      role: z.enum(roles).refine((r) => r !== "super_admin"),
-      modules: z.array(z.enum(modules)).default([...modules]),
-      signer: z.enum(["treasurer", "delegate"]).nullable().default(null),
-      active: z.boolean().default(true),
-      password: z.string().min(12).max(200).optional().or(z.literal("")),
-    })
-    .parse(req.body);
-  if (id === u.id && (!d.active || !admin(d.role)))
-    throw Object.assign(new Error("ไม่สามารถลดสิทธิ์หรือปิดบัญชีของตัวเองได้"), { status: 400 });
-  await transaction(u.temple_id, async (q) => {
-    const m = await q.query(
-      "UPDATE temple_memberships SET role=$3,modules=$4,signer=$5,active=$6 WHERE temple_id=$1 AND user_id=$2 RETURNING role",
-      [u.temple_id, id, d.role, JSON.stringify(d.modules), d.signer, d.active],
-    );
-    if (!m.rows.length) throw Object.assign(new Error("ไม่พบผู้ใช้"), { status: 404 });
-    await q.query("UPDATE users SET name=$2 WHERE id=$1", [id, d.name]);
-    if (d.password)
-      await q.query("UPDATE users SET password_hash=$2 WHERE id=$1", [id, await bcrypt.hash(d.password, 12)]);
-    // Role, systems or password changed: make them sign in again so the new rights apply.
-    if (id !== u.id)
-      await q.query("DELETE FROM sessions WHERE temple_id=$1 AND user_id=$2", [u.temple_id, id]);
-  });
-  res.json({ ok: true });
-});
 app.post("/api/members/:id/revoke", async (req, res) => {
   const u = res.locals.user,
     id = z.string().uuid().parse(req.params.id);
@@ -824,7 +753,7 @@ for (const [route, table, ext] of [
     res.json({ ok: true });
   });
 }
-app.use("/api", finance, archive, fileRoutes);
+app.use("/api", finance, archive, fileRoutes, ranksRouter);
 app.use(express.static(path.resolve("dist")));
 app.get("/{*path}", (_req, res) =>
   res.sendFile(path.resolve("dist/index.html")),

@@ -38,14 +38,15 @@ async function call(
     cookie: res.headers.get("set-cookie")?.split(";")[0] || "",
   };
 }
-const people: [string, string, string[], string | null][] = [
-  ["admin", "temple_admin", ["assets", "finance", "documents"], null],
-  ["abbot", "abbot", ["assets", "finance", "documents"], null],
-  ["treasurer", "editor", ["finance"], "treasurer"],
-  ["delegate", "editor", ["finance"], "delegate"],
-  ["assetsonly", "editor", ["assets"], null],
-  ["viewer", "viewer", ["assets", "finance", "documents"], null],
-  ["guest", "guest", ["documents"], null],
+// name, rank name
+const people: [string, string][] = [
+  ["admin", "ผู้ดูแลระบบ"],
+  ["abbot", "เจ้าอาวาส"],
+  ["treasurer", "ไวยาวัจกร"],
+  ["delegate", "ผู้ได้รับมอบหมายบัญชี"],
+  ["assetsonly", "ผู้ดูแลทรัพย์สิน"],
+  ["viewer", "ผู้ชมทั้งหมด"],
+  ["guest", "รหัสกลางเอกสาร"],
 ];
 before(
   async () => {
@@ -57,15 +58,32 @@ before(
     const password = await bcrypt.hash("integration-password", 4),
       temple = randomUUID();
     await db.query("INSERT INTO temples(id,name) VALUES($1,$2)", [temple, "วัดทดสอบ"]);
-    for (const [name, role, mods, signer] of people) {
+    const { ensureRanks } = await import("../server/ranks.ts");
+    const { transaction } = await import("../server/db.ts");
+    const ranks = await transaction(temple, async (q) => {
+      const r = await ensureRanks(q, temple);
+      // test-only ranks
+      const mk = async (name: string, perms: string[], signer: string | null) => {
+        const id = randomUUID();
+        await q.query(
+          "INSERT INTO ranks(id,temple_id,name,permissions,signer) VALUES($1,$2,$3,$4,$5)",
+          [id, temple, name, JSON.stringify(perms), signer],
+        );
+        r[name] = id;
+      };
+      await mk("ผู้ได้รับมอบหมายบัญชี", ["finance.read", "finance.write"], "delegate");
+      await mk("รหัสกลางเอกสาร", ["documents.read"], null);
+      return r;
+    });
+    for (const [name, rank] of people) {
       const u = randomUUID();
       await db.query(
         "INSERT INTO users(id,email,name,password_hash) VALUES($1,$2,$3,$4)",
         [u, name + "@test.local", name, password],
       );
       await db.query(
-        "INSERT INTO temple_memberships(temple_id,user_id,role,active,modules,signer) VALUES($1,$2,$3,true,$4,$5)",
-        [temple, u, role, JSON.stringify(mods), signer],
+        "INSERT INTO temple_memberships(temple_id,user_id,role,active,rank_id) VALUES($1,$2,'editor',true,$3)",
+        [temple, u, ranks[rank]],
       );
     }
     await close();
@@ -297,28 +315,49 @@ test("admin deletes attachments and archive documents", async () => {
   assert.equal((await call("DELETE", "/archive/" + doc.data.id, "admin")).status, 200);
   assert.equal((await call("GET", "/archive?year=2570", "admin")).data.length, 0);
 });
-test("admin edits an existing member's role, systems and signer", async () => {
+test("admin changes a member's rank; the rank decides what they can do", async () => {
   const members = (await call("GET", "/members", "admin")).data;
+  const ranks = (await call("GET", "/ranks", "admin")).data;
+  const rank = (n: string) => ranks.find((r: any) => r.name === n).id;
   const t = members.find((m: any) => m.email === "assetsonly@test.local");
+  assert.equal((await call("GET", "/ranks", "treasurer")).status, 403);
   assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 403);
-  const body = { name: "แม่ชีนัท", role: "editor", modules: ["assets", "finance"], signer: "delegate", active: true };
+  const body = { name: "แม่ชีนัท", rank_id: rank("ผู้บันทึกบัญชี"), active: true };
   assert.equal((await call("PUT", "/members/" + t.id, "treasurer", body)).status, 403);
+  assert.equal((await call("PUT", "/members/" + t.id, "admin", { ...body, rank_id: randomUUID() })).status, 400);
   assert.equal((await call("PUT", "/members/" + t.id, "admin", body)).status, 200);
-  // Changing rights ends the member's sessions: they must sign in again.
+  // Changing the rank ends the member's sessions: they must sign in again.
   assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 401);
   cookies.assetsonly = (await call("POST", "/login", "", { email: "assetsonly@test.local", password: "integration-password" })).cookie;
   assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 200);
+  assert.equal((await call("GET", "/snapshot", "assetsonly")).status, 403);
   const after = (await call("GET", "/members", "admin")).data.find((m: any) => m.id === t.id);
   assert.equal(after.name, "แม่ชีนัท");
-  assert.equal(after.signer, "delegate");
+  assert.equal(after.rank_name, "ผู้บันทึกบัญชี");
+  // The last administrator cannot be demoted or switched off, and nobody can demote themselves.
   const me = members.find((m: any) => m.email === "admin@test.local");
-  assert.equal((await call("PUT", "/members/" + me.id, "admin", { ...body, role: "viewer" })).status, 400);
-  assert.equal((await call("PUT", "/members/" + me.id, "admin", { ...body, role: "temple_admin", active: false })).status, 400);
-  // Switch the account off, then on again.
+  assert.equal((await call("PUT", "/members/" + me.id, "admin", { ...body, rank_id: rank("ผู้ชมทั้งหมด") })).status, 400);
+  assert.equal((await call("PUT", "/members/" + me.id, "admin", { ...body, rank_id: rank("ผู้ดูแลระบบ"), active: false })).status, 400);
+  // Switch the account off.
   assert.equal((await call("PUT", "/members/" + t.id, "admin", { ...body, active: false })).status, 200);
-  assert.equal((await call("GET", "/fin/data", "assetsonly")).status, 401);
+  assert.equal((await call("POST", "/login", "", { email: "assetsonly@test.local", password: "integration-password" })).status, 403);
 });
-
+test("ranks: admin creates, edits and deletes ranks; admin ability cannot disappear", async () => {
+  const mk = await call("POST", "/ranks", "admin", { name: "ผู้ช่วยบัญชี", description: "ทดสอบ", permissions: ["finance.read"], signer: null });
+  assert.equal(mk.status, 200);
+  assert.equal((await call("POST", "/ranks", "admin", { name: "ผู้ช่วยบัญชี" })).status, 409);
+  assert.equal((await call("POST", "/ranks", "treasurer", { name: "x" })).status, 403);
+  assert.equal((await call("POST", "/ranks", "admin", { name: "y", permissions: ["fly"] })).status, 400);
+  assert.equal((await call("PUT", "/ranks/" + mk.data.id, "admin", { name: "ผู้ช่วยบัญชี", permissions: ["finance.read", "finance.write"], signer: "delegate" })).status, 200);
+  const ranks = (await call("GET", "/ranks", "admin")).data;
+  assert.deepEqual(ranks.find((r: any) => r.id === mk.data.id).permissions, ["finance.read", "finance.write"]);
+  // a rank with members cannot be deleted
+  const adminRank = ranks.find((r: any) => r.name === "ผู้ดูแลระบบ");
+  assert.equal((await call("DELETE", "/ranks/" + adminRank.id, "admin")).status, 409);
+  // taking the admin ability away from the only admin rank is refused
+  assert.equal((await call("PUT", "/ranks/" + adminRank.id, "admin", { name: adminRank.name, permissions: ["finance.read"], signer: null })).status, 400);
+  assert.equal((await call("DELETE", "/ranks/" + mk.data.id, "admin")).status, 200);
+});
 test("assets left off the official forms are hidden from everyone but abbot and admin", async () => {
   const send = (who: string, kind: string, id: string, data: any, base = 0) =>
     call("POST", "/sync", who, { id: randomUUID(), entity_id: id, kind, data, base_revision: base });
@@ -336,7 +375,8 @@ test("assets left off the official forms are hidden from everyone but abbot and 
   for (const who of ["admin", "abbot"]) assert.deepEqual((await ids(who)).sort(), [shown, secret].sort());
   // an earlier test switched this editor off; turn the account back on and sign in again
   const em = (await call("GET", "/members", "admin")).data.find((m: any) => m.email === "assetsonly@test.local");
-  await call("PUT", "/members/" + em.id, "admin", { name: "ผู้บันทึก", role: "editor", modules: ["assets"], signer: null, active: true });
+  const rk = (await call("GET", "/ranks", "admin")).data.find((r: any) => r.name === "ผู้ดูแลทรัพย์สิน").id;
+  await call("PUT", "/members/" + em.id, "admin", { name: "ผู้บันทึก", rank_id: rk, active: true });
   cookies.assetsonly = (await call("POST", "/login", "", { email: "assetsonly@test.local", password: "integration-password" })).cookie;
   assert.deepEqual(await ids("assetsonly"), [shown]);
   assert.deepEqual(await ids("viewer"), [shown]);

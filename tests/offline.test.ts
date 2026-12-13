@@ -24,8 +24,7 @@ test("encrypted offline edits survive lock/reopen; reconnect sync is durable and
       value = {
         id: "a",
         temple_id: "t",
-        role: "editor",
-        modules: ["assets"],
+        perms: ["assets.read", "assets.write"],
         name: "Test",
         offline_until: new Date(Date.now() + 3600000).toISOString(),
       };

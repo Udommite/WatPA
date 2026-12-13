@@ -1,28 +1,52 @@
 import { z } from "zod";
-// Roles follow the temple's access plan:
-//  super_admin / temple_admin : admin, everything including users and forms
-//  abbot                      : read and write all three systems, checks finance
-//  editor                     : read and write only the systems listed in modules
-//  viewer                     : read all three systems, cannot write
-//  guest                      : shared password, read only the systems in modules
-export const roles = [
-  "super_admin",
-  "temple_admin",
-  "abbot",
-  "editor",
-  "viewer",
-  "guest",
-] as const;
+// Rank (ยศ) system: a member holds one rank, and the rank lists what its holders can do.
+// Anything not listed in the rank is not allowed.
 export const modules = ["assets", "finance", "documents"] as const;
 export type Module = (typeof modules)[number];
-export const roleLabels: Record<string, string> = {
-  super_admin: "ผู้ดูแลระบบสูงสุด",
-  temple_admin: "ผู้ดูแลระบบ (Admin)",
-  abbot: "เจ้าอาวาส",
-  editor: "ผู้บันทึกข้อมูล",
-  viewer: "ดูข้อมูลได้ทั้งหมด (ไม่แก้ไข)",
-  guest: "รหัสกลาง (ดูได้บางระบบ)",
-};
+export const permissionList = [
+  "assets.read",
+  "assets.write",
+  "finance.read",
+  "finance.write",
+  "documents.read",
+  "documents.write",
+  "review",
+  "treasurer_check",
+  "admin",
+] as const;
+export type Permission = (typeof permissionList)[number];
+// Plain-language description of each ability, grouped for the rank editor.
+export const permissionGroups: { title: string; items: { key: Permission; label: string; hint: string }[] }[] = [
+  {
+    title: "ทรัพย์สินวัด",
+    items: [
+      { key: "assets.read", label: "ดูทะเบียนทรัพย์สิน", hint: "ดูรายการ ภาพ และพิมพ์แบบฟอร์ม" },
+      { key: "assets.write", label: "เพิ่ม/แก้ไขทรัพย์สิน", hint: "ลงทะเบียน แก้ไข ย้ายสถานที่ ตรวจนับ" },
+    ],
+  },
+  {
+    title: "บัญชีรับ-จ่าย",
+    items: [
+      { key: "finance.read", label: "ดูบัญชีรับ-จ่าย", hint: "ดูรายการ ยอดคงเหลือ และรายงาน" },
+      { key: "finance.write", label: "บันทึกรายการบัญชี", hint: "เพิ่มรายการ แก้ไขเฉพาะรายการที่ตนบันทึก แนบไฟล์" },
+      { key: "treasurer_check", label: "ตรวจสอบขั้นแรก (ไวยาวัจกร)", hint: "ตรวจรายการก่อนเจ้าอาวาส แต่แก้ไขไม่ได้" },
+    ],
+  },
+  {
+    title: "เอกสารวัด",
+    items: [
+      { key: "documents.read", label: "ดูเอกสารวัด", hint: "ค้นหาและเปิดเอกสาร" },
+      { key: "documents.write", label: "เพิ่ม/แก้ไขเอกสารวัด", hint: "อัปโหลดและแก้ไขข้อมูลเอกสาร" },
+    ],
+  },
+  {
+    title: "ผู้บริหารและผู้ดูแล",
+    items: [
+      { key: "review", label: "ตรวจสอบขั้นสุดท้าย", hint: "ตรวจ/แก้ไขรายการบัญชีทุกรายการ จำหน่ายทรัพย์สิน เห็นทรัพย์สินที่ซ่อนจากแบบฟอร์ม ดูประวัติการแก้ไข" },
+      { key: "admin", label: "ผู้ดูแลระบบ", hint: "จัดการผู้ใช้ ยศ ข้อมูลวัด ตั้งค่าบัญชี และลบข้อมูล" },
+    ],
+  },
+];
 export const moduleLabels: Record<string, string> = {
   assets: "ทรัพย์สินวัด",
   finance: "บัญชีรับ-จ่าย",
@@ -33,23 +57,53 @@ export const signerLabels: Record<string, string> = {
   treasurer: "ไวยาวัจกร",
   delegate: "ผู้ที่เจ้าอาวาสมอบหมาย",
 };
-type Who = { role: string; modules?: string[] | null };
-const norm = (u: Who | string): Who => (typeof u === "string" ? { role: u } : u);
-const allModules = (r: string) =>
-  ["super_admin", "temple_admin", "abbot", "viewer"].includes(r);
-export const canRead = (u: Who | string, m: Module) => {
-  const w = norm(u);
-  return allModules(w.role) || (w.modules ?? [...modules]).includes(m);
-};
-export const canWrite = (u: Who | string, m: Module) => {
-  const w = norm(u);
-  if (["super_admin", "temple_admin", "abbot"].includes(w.role)) return true;
-  return w.role === "editor" && (w.modules ?? [...modules]).includes(m);
-};
-export const admin = (u: Who | string) =>
-  ["super_admin", "temple_admin"].includes(norm(u).role);
-export const isAbbot = (u: Who | string) =>
-  ["super_admin", "temple_admin", "abbot"].includes(norm(u).role);
+type Who = { perms?: string[] | null };
+const has = (u: Who, p: Permission) => !!u?.perms?.includes(p);
+export const canRead = (u: Who, m: Module) =>
+  has(u, (m + ".read") as Permission) || has(u, (m + ".write") as Permission);
+export const canWrite = (u: Who, m: Module) => has(u, (m + ".write") as Permission);
+export const admin = (u: Who) => has(u, "admin");
+// Final reviewer: checks and edits any finance entry, sees hidden assets, reads the audit log.
+export const isAbbot = (u: Who) => has(u, "review") || has(u, "admin");
+export const isTreasurer = (u: Who) => has(u, "treasurer_check");
+export const defaultRanks: { name: string; description: string; permissions: Permission[]; signer: "abbot" | "treasurer" | "delegate" | null }[] = [
+  {
+    name: "ผู้ดูแลระบบ",
+    description: "ตั้งค่าระบบ จัดการผู้ใช้และยศ ลบข้อมูล",
+    permissions: ["assets.read", "assets.write", "finance.read", "finance.write", "documents.read", "documents.write", "review", "treasurer_check", "admin"],
+    signer: null,
+  },
+  {
+    name: "เจ้าอาวาส",
+    description: "ตรวจสอบขั้นสุดท้ายและแก้ไขรายการได้ ลงนามเป็น 1 ใน 3 คน",
+    permissions: ["assets.read", "assets.write", "finance.read", "finance.write", "documents.read", "documents.write", "review"],
+    signer: "abbot",
+  },
+  {
+    name: "ไวยาวัจกร",
+    description: "ตรวจสอบรายการขั้นแรกและลงนามได้ แก้ไขของผู้อื่นไม่ได้",
+    permissions: ["assets.read", "assets.write", "finance.read", "finance.write", "documents.read", "documents.write", "treasurer_check"],
+    signer: "treasurer",
+  },
+  {
+    name: "ผู้บันทึกบัญชี",
+    description: "บันทึกรายการรับ-จ่าย แก้ไขได้เฉพาะรายการของตนเอง",
+    permissions: ["finance.read", "finance.write"],
+    signer: null,
+  },
+  {
+    name: "ผู้ดูแลทรัพย์สิน",
+    description: "ลงทะเบียนและตรวจนับทรัพย์สิน",
+    permissions: ["assets.read", "assets.write"],
+    signer: null,
+  },
+  {
+    name: "ผู้ชมทั้งหมด",
+    description: "ดูข้อมูลได้ทุกระบบ แก้ไขไม่ได้",
+    permissions: ["assets.read", "finance.read", "documents.read"],
+    signer: null,
+  },
+];
 export const sizes = ["small", "medium", "large", "xlarge"] as const;
 export const assetTypes = [
   "movable",
@@ -118,7 +172,7 @@ export type Operation = {
   conflict?: RecordRow;
 };
 // Kept for older callers: write access to the asset register.
-export const writable = (u: Who | string) => canWrite(u, "assets");
+export const writable = (u: Who) => canWrite(u, "assets");
 export function conflicts(base: any, local: any, remote: any) {
   return Object.keys(local).filter(
     (k) =>

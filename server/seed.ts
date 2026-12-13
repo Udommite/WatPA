@@ -1,4 +1,5 @@
-import { db, close } from "./db.ts";
+import { db, close, transaction } from "./db.ts";
+import { ensureRanks } from "./ranks.ts";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { applyDefaults } from "./defaults.ts";
@@ -23,11 +24,11 @@ await db.query(
   "INSERT INTO users(id,email,password_hash,name) VALUES($1,$2,$3,$4)",
   [u, email, await bcrypt.hash(password, 12), "ผู้ดูแลวัด"],
 );
-await db.query("INSERT INTO temple_memberships VALUES($1,$2,$3,true)", [
-  t,
-  u,
-  "temple_admin",
-]);
+const rankIds = await transaction(t, (q) => ensureRanks(q, t));
+await db.query(
+  "INSERT INTO temple_memberships(temple_id,user_id,role,active,rank_id) VALUES($1,$2,'temple_admin',true,$3)",
+  [t, u, rankIds["ผู้ดูแลระบบ"]],
+);
 async function add(kind: string, data: any) {
   const id = randomUUID();
   await db.query(

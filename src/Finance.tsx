@@ -46,7 +46,7 @@ import AddIcon from "@mui/icons-material/Add";
 import CloseIcon from "@mui/icons-material/Close";
 import EventIcon from "@mui/icons-material/Event";
 import PrintIcon from "@mui/icons-material/Print";
-import { admin, canWrite, isAbbot, signerLabels } from "../shared/model";
+import { admin, canWrite, isAbbot, isTreasurer, signerLabels } from "../shared/model";
 import * as store from "./store";
 import {
   incomeExpenseHtml,
@@ -111,7 +111,7 @@ export default function Finance({ user }: { user: any }) {
   const mobile = useMediaQuery(useTheme().breakpoints.down("md"));
   const write = canWrite(user, "finance"),
     abbot = isAbbot(user),
-    signer = user.role === "abbot" ? "abbot" : user.signer;
+    signer = user.signer;
   const load = async () => {
     try {
       setD(await store.api("/fin/data"));
@@ -373,7 +373,7 @@ export default function Finance({ user }: { user: any }) {
           แก้ไข
         </Button>
       )}
-      {(user.signer === "treasurer" || admin(user)) && (
+      {isTreasurer(user) && (
         <Button
           variant="outlined"
           disabled={busy}

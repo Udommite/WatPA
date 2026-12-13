@@ -47,7 +47,8 @@ before(
     process.env.DATA_DIR = dir;
     tempDb = await createTempDatabase();
     process.env.DATABASE_URL = tempDb.url;
-    const { db, close } = await import("../server/db.ts");
+    const { db, close, transaction } = await import("../server/db.ts");
+    const { ensureRanks } = await import("../server/ranks.ts");
     const password = await bcrypt.hash("integration-password", 4);
     for (const [i, role] of [
       "temple_admin",
@@ -68,11 +69,11 @@ before(
         "INSERT INTO users(id,email,name,password_hash) VALUES($1,$2,$3,$4)",
         [u, `u${i}@test.local`, "User " + i, password],
       );
-      await db.query("INSERT INTO temple_memberships VALUES($1,$2,$3,true)", [
-        t,
-        u,
-        role,
-      ]);
+      const ranks = await transaction(t, (q) => ensureRanks(q, t));
+      await db.query(
+        "INSERT INTO temple_memberships(temple_id,user_id,role,active,rank_id) VALUES($1,$2,$3,true,$4)",
+        [t, u, role, ranks[role === "viewer" ? "ผู้ชมทั้งหมด" : "ผู้ดูแลระบบ"]],
+      );
     }
     await close();
     server = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
@@ -341,7 +342,7 @@ test("inventory persists completion and permission revocation invalidates sessio
   );
   assert.equal(inventory.status, 200);
   const members = (await request("/members")).data;
-  const viewer = members.find((m: any) => m.role === "viewer");
+  const viewer = members.find((m: any) => m.rank_name === "ผู้ชมทั้งหมด");
   assert.equal(
     (await request("/members/" + viewer.id + "/revoke", {})).status,
     200,

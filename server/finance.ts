@@ -3,7 +3,7 @@ import multer from "multer";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { transaction } from "./db.ts";
-import { canRead, canWrite, isAbbot, admin } from "../shared/model.ts";
+import { canRead, canWrite, isAbbot, isTreasurer, admin } from "../shared/model.ts";
 import { storeFile, removeStored } from "./files.ts";
 export const finance = Router();
 const upload = multer({
@@ -353,7 +353,7 @@ finance.put("/fin/entries/:id", async (req, res) => {
 finance.post("/fin/entries/:id/treasurer-check", async (req, res) => {
   const u = res.locals.user,
     id = z.string().uuid().parse(req.params.id);
-  if (u.signer !== "treasurer" && !admin(u))
+  if (!isTreasurer(u))
     throw fail(403, "เฉพาะไวยาวัจกรที่ตรวจสอบรายการได้");
   const on = z.object({ checked: z.boolean() }).parse(req.body).checked;
   await transaction(u.temple_id, async (q) => {
@@ -384,7 +384,7 @@ finance.post("/fin/entries/:id/verify", async (req, res) => {
 finance.post("/fin/entries/:id/sign", async (req, res) => {
   const u = res.locals.user,
     id = z.string().uuid().parse(req.params.id);
-  const signer = u.role === "abbot" ? "abbot" : u.signer;
+  const signer = u.signer;
   if (!signer) throw fail(403, "บัญชีนี้ไม่ได้รับสิทธิ์ลงนามการเงิน");
   await transaction(u.temple_id, async (q) => {
     const e = (

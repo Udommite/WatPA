@@ -65,11 +65,18 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import AddIcon from "@mui/icons-material/Add";
 import WifiIcon from "@mui/icons-material/Wifi";
 import WifiOffIcon from "@mui/icons-material/WifiOff";
+import ListItem from "@mui/material/ListItem";
+import Tooltip from "@mui/material/Tooltip";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
+import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
+import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import { theme } from "./theme";
 const Reports = React.lazy(() => import("./Reports"));
 const Finance = React.lazy(() => import("./Finance"));
 const Documents = React.lazy(() => import("./Documents"));
 const AuditLog = React.lazy(() => import("./AuditLog"));
+const Ranks = React.lazy(() => import("./Ranks"));
 import "@fontsource/noto-sans-thai/400.css";
 import "@fontsource/noto-sans-thai/500.css";
 import "@fontsource/noto-sans-thai/600.css";
@@ -81,10 +88,7 @@ import {
   isAbbot,
   canRead,
   canWrite,
-  roleLabels,
   moduleLabels,
-  signerLabels,
-  modules as moduleList,
   sizes,
   type Module,
   type RecordRow,
@@ -260,12 +264,9 @@ function App() {
     [sort, setSort] = useState("code"),
     [pg, setPg] = useState(1),
     [history, setHistory] = useState<any>(null),
-    [members, setMembers] = useState<any[]>([]),
     [conflict, setConflict] = useState<Operation | null>(null),
     [selected, setSelected] = useState<string[]>([]),
-    [showValue, setShowValue] = useState(false),
-    [memberOpen, setMemberOpen] = useState<any>(false),
-    [templeOpen, setTempleOpen] = useState(false);
+    [showValue, setShowValue] = useState(false);
   const refresh = async () => {
     setData(await store.rows());
     setPictures(await store.photos());
@@ -390,7 +391,6 @@ function App() {
       return;
     }
     setPage(i);
-    if (i === 8) void run(async () => setMembers(await store.api("/members")));
   };
   const save = async (
     kind: string,
@@ -493,7 +493,7 @@ function App() {
             <List
               key={title}
               dense
-              subheader={<ListSubheader sx={{ bgcolor: "transparent" }}>{title}</ListSubheader>}
+              subheader={<ListSubheader disableSticky sx={{ bgcolor: "transparent" }}>{title}</ListSubheader>}
             >
               {shown.map((i) => (
                 <ListItemButton key={i} selected={page === i} onClick={() => openPage(i)}>
@@ -510,7 +510,7 @@ function App() {
       <Box sx={{ p: 2 }}>
         <Typography variant="body2">{user.name}</Typography>
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1 }}>
-          {roleLabels[user.role] || user.role}
+          {user.rank_name || ""}
         </Typography>
         <Button
           fullWidth
@@ -1046,183 +1046,9 @@ function App() {
           </React.Suspense>
         )}
         {page === 8 && (
-          <Panel title="ผู้ใช้งานและสิทธิ์">
-            {admin(user) ? (
-              <>
-                <FormActions>
-                  <Button variant="outlined" onClick={() => setTempleOpen(true)}>
-                    ข้อมูลวัด
-                  </Button>
-                  <Button variant="contained" onClick={() => setMemberOpen(true)}>
-                    เพิ่มผู้ใช้
-                  </Button>
-                </FormActions>
-                {templeOpen && (
-                  <Modal title="ข้อมูลทั่วไปของวัด" narrow onClose={() => setTempleOpen(false)}>
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const f = new FormData(e.currentTarget);
-                        void run(async () => {
-                          const r = await store.api("/temple", {
-                            method: "PUT",
-                            body: JSON.stringify(Object.fromEntries(f.entries())),
-                          });
-                          setUser({ ...user, ...r });
-                        }).then((ok) => ok && setTempleOpen(false));
-                      }}
-                    >
-                      <Tx label="ชื่อวัด" name="name" required autoFocus defaultValue={user.temple_name} />
-                      <Tx label="ที่อยู่" name="address" defaultValue={user.temple_profile?.address || ""} />
-                      <Tx label="เบอร์โทร" name="phone" defaultValue={user.temple_profile?.phone || ""} />
-                      <Tx label="ชื่อเจ้าอาวาส" name="abbot_name" defaultValue={user.temple_profile?.abbot_name || ""} />
-                      <Tx label="ชื่อไวยาวัจกร" name="treasurer_name" defaultValue={user.temple_profile?.treasurer_name || ""} />
-                      <FormActions>
-                        <Button type="button" variant="text" onClick={() => setTempleOpen(false)}>
-                          ยกเลิก
-                        </Button>
-                        <Button type="submit" variant="contained">
-                          บันทึก
-                        </Button>
-                      </FormActions>
-                    </form>
-                  </Modal>
-                )}
-                {memberOpen && (
-                  <Modal title={memberOpen === true ? "เพิ่มผู้ใช้" : "แก้ไขสิทธิ์ผู้ใช้"} narrow onClose={() => setMemberOpen(false)}>
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const form = e.currentTarget;
-                        const f = new FormData(form);
-                        const edit = memberOpen !== true ? memberOpen : null;
-                        const d: any = {
-                          name: String(f.get("name")),
-                          email: String(f.get("email")),
-                          password: String(f.get("password")),
-                          role: String(f.get("role")),
-                          modules: f.getAll("modules").map(String),
-                          signer: String(f.get("signer") || "") || null,
-                        };
-                        if (edit) {
-                          delete d.email;
-                          d.active = edit.id === user.id ? true : f.get("active") === "on";
-                        }
-                        void run(async () => {
-                          await store.api(edit ? "/members/" + edit.id : "/members", {
-                            method: edit ? "PUT" : "POST",
-                            body: JSON.stringify(d),
-                          });
-                          setMembers(await store.api("/members"));
-                        }).then((ok) => ok && setMemberOpen(false));
-                      }}
-                    >
-                      <Tx label="ชื่อผู้ใช้" name="name" required autoFocus defaultValue={memberOpen.name || ""} />
-                      {memberOpen === true ? (
-                        <Tx label="อีเมล" name="email" type="email" required />
-                      ) : (
-                        <Typography variant="body2" color="text.secondary">
-                          {memberOpen.email}
-                        </Typography>
-                      )}
-                      <Tx
-                        label={
-                          memberOpen === true
-                            ? "รหัสผ่านเริ่มต้น (อย่างน้อย 12 ตัวอักษร)"
-                            : "ตั้งรหัสผ่านใหม่ (เว้นว่างถ้าไม่เปลี่ยน)"
-                        }
-                        name="password"
-                        type="password"
-                        required={memberOpen === true}
-                        autoComplete="new-password"
-                        slotProps={{ htmlInput: { minLength: 12 } }}
-                      />
-                      <Sel label="สิทธิ์" name="role" defaultValue={memberOpen.role || "editor"}>
-                        <option value="editor">ผู้บันทึกข้อมูล</option>
-                        <option value="viewer">ดูได้ทั้ง 3 ระบบ</option>
-                        <option value="guest">รหัสกลาง ดูได้บางระบบ</option>
-                        <option value="abbot">เจ้าอาวาส</option>
-                        <option value="temple_admin">ผู้ดูแลระบบ (Admin)</option>
-                      </Sel>
-                      <FormControl component="fieldset">
-                        <FormLabel component="legend">ระบบที่ใช้ได้</FormLabel>
-                        {moduleList.map((m) => (
-                          <FormControlLabel
-                            key={m}
-                            control={
-                              <Checkbox
-                                name="modules"
-                                value={m}
-                                defaultChecked={
-                                  memberOpen === true || (memberOpen.modules || []).includes(m)
-                                }
-                              />
-                            }
-                            label={moduleLabels[m]}
-                          />
-                        ))}
-                      </FormControl>
-                      <Sel label="ผู้ลงนามการเงิน" name="signer" defaultValue={memberOpen.signer || ""}>
-                        <option value="">ไม่ใช่ผู้ลงนามการเงิน</option>
-                        <option value="treasurer">ลงนามในฐานะไวยาวัจกร</option>
-                        <option value="delegate">ลงนามในฐานะผู้ที่เจ้าอาวาสมอบหมาย</option>
-                      </Sel>
-                      {memberOpen !== true && memberOpen.id !== user.id && (
-                        <FormControlLabel
-                          control={<Checkbox name="active" defaultChecked={memberOpen.active} />}
-                          label="เปิดใช้งานบัญชีนี้"
-                        />
-                      )}
-                      <FormActions>
-                        <Button type="button" variant="text" onClick={() => setMemberOpen(false)}>
-                          ยกเลิก
-                        </Button>
-                        <Button type="submit" variant="contained">
-                          {memberOpen === true ? "เพิ่มผู้ใช้" : "บันทึก"}
-                        </Button>
-                      </FormActions>
-                    </form>
-                  </Modal>
-                )}
-                <Box sx={{ mt: 1 }}>
-                  {members.map((m) => (
-                    <Box key={m.id} sx={{ ...rowSx, opacity: m.active ? 1 : 0.55 }}>
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography>{m.name}</Typography>
-                        <Cap>{m.email}</Cap>
-                      </Box>
-                      <Typography variant="body2">
-                        {roleLabels[m.role] || m.role}
-                        {m.signer && " - " + signerLabels[m.signer]}
-                      </Typography>
-                      <Stack direction="row" gap={1} flexWrap="wrap">
-                        <Button size="small" variant="outlined" onClick={() => setMemberOpen(m)}>
-                          แก้ไขสิทธิ์
-                        </Button>
-                        {m.id !== user.id && m.active && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="error"
-                            onClick={() =>
-                              void run(async () => {
-                                await store.api("/members/" + m.id + "/revoke", {
-                                  method: "POST",
-                                });
-                                setMembers(await store.api("/members"));
-                              })
-                            }
-                          >
-                            ยกเลิกสิทธิ์
-                          </Button>
-                        )}
-                      </Stack>
-                    </Box>
-                  ))}
-                </Box>
-              </>
-            ) : null}
-          </Panel>
+          <React.Suspense fallback={<p>กำลังเปิดหน้าผู้ใช้งาน...</p>}>
+            {admin(user) ? <Ranks user={user} onUser={setUser} run={run} /> : null}
+          </React.Suspense>
         )}
         {page === 9 && (
           <Panel title="ตั้งค่าและส่งข้อมูล">
@@ -2098,38 +1924,95 @@ function Taxonomy({
           </form>
         </Modal>
       )}
-      {rows.map((r: any) => (
-        <Box sx={rowSx} key={r.id}>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ overflowWrap: "anywhere" }}>
-              {kind === "location" ? pathName(r.id) : r.data.name}
-            </Typography>
-            <Cap>
-              {r.data.active ? "ใช้งาน" : "ปิดใช้งาน"},{" "}
-              {kind === "category" ? labels[r.data.type] + ", " : ""}
-              {assets.filter((a: any) => a.data[kind + "_id"] === r.id).length}{" "}
-              รายการ
-            </Cap>
-          </Box>
-          <Stack direction="row" gap={1} flexWrap="wrap">
-            {kind === "location" && (
-              <Button size="small" variant="outlined" onClick={() => onLocation(r.id)}>
-                ดูทรัพย์สิน
-              </Button>
-            )}
-            {canEdit && (
-              <Button size="small" variant="outlined" onClick={() => setEdit(r)}>
-                แก้ไข
-              </Button>
-            )}
-            {canEdit && (
-              <Button size="small" variant="outlined" color="error" onClick={() => void ask(r)}>
-                ลบ
-              </Button>
-            )}
-          </Stack>
-        </Box>
-      ))}
+      {(() => {
+        const countOf = (r: any) => assets.filter((a: any) => a.data[kind + "_id"] === r.id).length;
+        const renderRow = (r: any, depth: number) => {
+          const n = countOf(r);
+          const name = r.data.name;
+          return (
+            <ListItem
+              key={r.id}
+              divider
+              sx={{ pl: 2 + depth * 3, pr: 1, alignItems: "center", gap: 1 }}
+              secondaryAction={undefined}
+            >
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Typography sx={{ overflowWrap: "anywhere" }}>{name}</Typography>
+                <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.5 }}>
+                  <Chip
+                    size="small"
+                    icon={<Inventory2OutlinedIcon />}
+                    variant={n === 0 ? "outlined" : "filled"}
+                    label={n === 0 ? "ว่าง" : n + " รายการ"}
+                    sx={n === 0 ? { color: "text.secondary" } : undefined}
+                  />
+                  {!r.data.active && <Chip size="small" label="ปิดใช้งาน" />}
+                </Stack>
+              </Box>
+              <Stack direction="row" flexShrink={0}>
+                {kind === "location" && (
+                  <Tooltip title="ดูทรัพย์สิน">
+                    <IconButton aria-label="ดูทรัพย์สิน" size="small" onClick={() => onLocation(r.id)}>
+                      <VisibilityOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {canEdit && (
+                  <Tooltip title="แก้ไข">
+                    <IconButton aria-label="แก้ไข" size="small" onClick={() => setEdit(r)}>
+                      <EditOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {canEdit && (
+                  <Tooltip title="ลบ">
+                    <IconButton aria-label="ลบ" size="small" color="error" onClick={() => void ask(r)}>
+                      <DeleteOutlineIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+              </Stack>
+            </ListItem>
+          );
+        };
+        if (kind === "category") {
+          const types = ["movable", "fixed_movable", "supplies", "immovable"];
+          const known = new Set(types);
+          const groups = [
+            ...types.map((t) => ({ t, items: rows.filter((r: any) => r.data.type === t) })),
+            { t: "", items: rows.filter((r: any) => !known.has(r.data.type)) },
+          ].filter((g) => g.items.length > 0);
+          return (
+            <Paper variant="outlined" sx={{ overflow: "hidden" }}>
+              {groups.map((g) => (
+                <List key={g.t || "other"} disablePadding>
+                  <ListSubheader sx={{ bgcolor: "action.hover", lineHeight: "36px" }}>
+                    {(labels[g.t] || "อื่น ๆ") + " (" + g.items.length + ")"}
+                  </ListSubheader>
+                  {g.items.map((r: any) => renderRow(r, 0))}
+                </List>
+              ))}
+            </Paper>
+          );
+        }
+        const ids = new Set(rows.map((r: any) => r.id));
+        const kids = (pid: string | null) =>
+          rows.filter((r: any) => (pid ? r.data.parent_id === pid : !r.data.parent_id || !ids.has(r.data.parent_id)));
+        const flat: any[] = [];
+        const walk = (pid: string | null, depth: number, seen: Set<string>) =>
+          kids(pid).forEach((r: any) => {
+            if (seen.has(r.id)) return;
+            seen.add(r.id);
+            flat.push(renderRow(r, depth));
+            walk(r.id, depth + 1, seen);
+          });
+        walk(null, 0, new Set());
+        return (
+          <Paper variant="outlined" sx={{ overflow: "hidden" }}>
+            <List disablePadding>{flat}</List>
+          </Paper>
+        );
+      })()}
     </Panel>
   );
 }
