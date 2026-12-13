@@ -55,6 +55,43 @@ function Abilities({ permissions }: { permissions: string[] }) {
   );
 }
 
+const SHOWN = 4;
+// Holders of a rank as chips; when there are many, the rest collapse into "+ n คน".
+function Holders({ people, onOpen }: { people: any[]; onOpen: (m: any) => void }) {
+  const [all, setAll] = useState(false);
+  if (!people.length)
+    return (
+      <Typography variant="body2" color="text.secondary">
+        ยังไม่มีผู้ถือยศนี้
+      </Typography>
+    );
+  const list = all ? people : people.slice(0, SHOWN);
+  return (
+    <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.75 }}>
+      {list.map((m) => (
+        <Chip
+          key={m.id}
+          size="small"
+          avatar={<Avatar>{m.name.slice(0, 1)}</Avatar>}
+          label={m.name}
+          onClick={() => onOpen(m)}
+          variant={m.active ? "filled" : "outlined"}
+          sx={m.active ? undefined : { opacity: 0.5, filter: "grayscale(1)" }}
+        />
+      ))}
+      {people.length > SHOWN && (
+        <Chip
+          size="small"
+          color="primary"
+          variant="outlined"
+          label={all ? "ย่อ" : `+ ${people.length - SHOWN} คน`}
+          onClick={() => setAll(!all)}
+        />
+      )}
+    </Stack>
+  );
+}
+
 export default function Ranks({
   user,
   onUser,
@@ -96,7 +133,6 @@ export default function Ranks({
       <Tabs value={tab} onChange={(_, v) => setTab(v)}>
         <Tab label={`สมาชิก (${members.filter((m) => m.active).length})`} />
         <Tab label={`ยศและสิทธิ์ (${ranks.length})`} />
-        <Tab label="ใครถือยศนี้บ้าง" />
       </Tabs>
 
       {tab === 0 && (
@@ -168,6 +204,13 @@ export default function Ranks({
                       ทำอะไรได้บ้าง
                     </Typography>
                     <Abilities permissions={r.permissions} />
+                    <Typography variant="subtitle2" sx={{ mt: 1.5, mb: 0.75 }}>
+                      ผู้ถือยศนี้
+                    </Typography>
+                    <Holders
+                      people={members.filter((m) => m.rank_id === r.id)}
+                      onOpen={setMember}
+                    />
                   </CardContent>
                   <CardActions sx={{ justifyContent: "flex-end" }}>
                     <Tooltip title="แก้ไขยศ">
@@ -197,42 +240,6 @@ export default function Ranks({
             ))}
           </Grid>
         </>
-      )}
-
-      {tab === 2 && (
-        <Stack spacing={2}>
-          {ranks.map((r) => {
-            const holders = members.filter((m) => m.rank_id === r.id);
-            return (
-              <Paper key={r.id} variant="outlined" sx={{ p: 2 }}>
-                <Stack direction="row" sx={{ alignItems: "center", gap: 1, mb: 1, flexWrap: "wrap" }}>
-                  <Typography variant="h4" sx={{ flex: 1 }}>
-                    {r.name}
-                  </Typography>
-                  <Chip size="small" label={holders.filter((m) => m.active).length + " คน"} />
-                </Stack>
-                {holders.length ? (
-                  <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
-                    {holders.map((m) => (
-                      <Chip
-                        key={m.id}
-                        avatar={<Avatar>{m.name.slice(0, 1)}</Avatar>}
-                        label={m.name}
-                        onClick={() => setMember(m)}
-                        variant={m.active ? "filled" : "outlined"}
-                        sx={m.active ? undefined : { opacity: 0.5, filter: "grayscale(1)" }}
-                      />
-                    ))}
-                  </Stack>
-                ) : (
-                  <Typography variant="body2" color="text.secondary">
-                    ยังไม่มีผู้ถือยศนี้
-                  </Typography>
-                )}
-              </Paper>
-            );
-          })}
-        </Stack>
       )}
 
       {member && (
