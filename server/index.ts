@@ -96,7 +96,7 @@ app.use("/api", async (req, res, next) => {
   if (!token) return res.status(401).json({ error: "กรุณาเข้าสู่ระบบ" });
   const user = (
     await db.query(
-      "SELECT u.id,u.name,u.email,s.temple_id,m.role,m.modules,m.signer,t.name temple_name,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN temple_memberships m ON m.user_id=u.id AND m.temple_id=s.temple_id JOIN temples t ON t.id=s.temple_id WHERE s.token_hash=$1 AND s.expires_at>now() AND m.active=true",
+      "SELECT u.id,u.name,u.email,s.temple_id,m.role,m.modules,m.signer,t.name temple_name,t.profile temple_profile,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id JOIN temple_memberships m ON m.user_id=u.id AND m.temple_id=s.temple_id JOIN temples t ON t.id=s.temple_id WHERE s.token_hash=$1 AND s.expires_at>now() AND m.active=true",
       [hash(token)],
     )
   ).rows[0];
@@ -113,6 +113,27 @@ app.get("/api/me", (_req, res) =>
     offline_until: new Date(Date.now() + 8 * 3600000).toISOString(),
   }),
 );
+// Admin sets the temple's name and general information.
+app.put("/api/temple", async (req, res) => {
+  const u = res.locals.user;
+  if (!admin(u)) return res.sendStatus(403);
+  const d = z
+    .object({
+      name: z.string().trim().min(1).max(200),
+      address: z.string().trim().max(500).default(""),
+      phone: z.string().trim().max(60).default(""),
+      abbot_name: z.string().trim().max(200).default(""),
+      treasurer_name: z.string().trim().max(200).default(""),
+    })
+    .parse(req.body);
+  const { name, ...profile } = d;
+  await db.query("UPDATE temples SET name=$2,profile=$3 WHERE id=$1", [
+    u.temple_id,
+    name,
+    JSON.stringify(profile),
+  ]);
+  res.json({ temple_name: name, temple_profile: profile });
+});
 app.post("/api/logout", async (req, res) => {
   await db.query("DELETE FROM sessions WHERE token_hash=$1", [
     hash(req.cookies.wat_session),

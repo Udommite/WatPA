@@ -107,7 +107,8 @@ function App() {
     [conflict, setConflict] = useState<Operation | null>(null),
     [selected, setSelected] = useState<string[]>([]),
     [showValue, setShowValue] = useState(false),
-    [memberOpen, setMemberOpen] = useState<any>(false);
+    [memberOpen, setMemberOpen] = useState<any>(false),
+    [templeOpen, setTempleOpen] = useState(false);
   const refresh = async () => {
     setData(await store.rows());
     setPictures(await store.photos());
@@ -786,10 +787,55 @@ function App() {
               {admin(user) ? (
                 <>
                   <div className="form-actions">
+                    <button onClick={() => setTempleOpen(true)}>ข้อมูลวัด</button>
                     <button className="primary" onClick={() => setMemberOpen(true)}>
                       เพิ่มผู้ใช้
                     </button>
                   </div>
+                  {templeOpen && (
+                    <Modal title="ข้อมูลทั่วไปของวัด" narrow onClose={() => setTempleOpen(false)}>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const f = new FormData(e.currentTarget);
+                          void run(async () => {
+                            const r = await store.api("/temple", {
+                              method: "PUT",
+                              body: JSON.stringify(Object.fromEntries(f.entries())),
+                            });
+                            setUser({ ...user, ...r });
+                          }).then((ok) => ok && setTempleOpen(false));
+                        }}
+                      >
+                        <label>
+                          ชื่อวัด
+                          <input name="name" required autoFocus defaultValue={user.temple_name} />
+                        </label>
+                        <label>
+                          ที่อยู่
+                          <input name="address" defaultValue={user.temple_profile?.address || ""} />
+                        </label>
+                        <label>
+                          เบอร์โทร
+                          <input name="phone" defaultValue={user.temple_profile?.phone || ""} />
+                        </label>
+                        <label>
+                          ชื่อเจ้าอาวาส
+                          <input name="abbot_name" defaultValue={user.temple_profile?.abbot_name || ""} />
+                        </label>
+                        <label>
+                          ชื่อไวยาวัจกร
+                          <input name="treasurer_name" defaultValue={user.temple_profile?.treasurer_name || ""} />
+                        </label>
+                        <div className="form-actions">
+                          <button type="button" onClick={() => setTempleOpen(false)}>
+                            ยกเลิก
+                          </button>
+                          <button className="primary">บันทึก</button>
+                        </div>
+                      </form>
+                    </Modal>
+                  )}
                   {memberOpen && (
                     <Modal title={memberOpen === true ? "เพิ่มผู้ใช้" : "แก้ไขสิทธิ์ผู้ใช้"} narrow onClose={() => setMemberOpen(false)}>
                   <form

@@ -13,7 +13,7 @@ if (!process.env.DATABASE_URL)
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 type Q = { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> };
 export const db: Q = pool;
-const files = ["001.sql", "002-domain.sql", "003-access-finance.sql", "004-loans-reminders.sql", "005-treasurer-check.sql"];
+const files = ["001.sql", "002-domain.sql", "003-access-finance.sql", "004-loans-reminders.sql", "005-treasurer-check.sql", "006-temple-profile.sql"];
 const migration = (
   await Promise.all(
     files.map((f) =>

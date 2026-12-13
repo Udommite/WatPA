@@ -348,3 +348,14 @@ test("assets left off the official forms are hidden from everyone but abbot and 
   assert.equal(r.status, 200);
   assert.equal(r.data.data.show_in_form, true);
 });
+
+test("admin sets the temple name and general information", async () => {
+  const body = { name: "วัดทดสอบใหม่", address: "1 ม.2 ต.ทดสอบ", phone: "0 1234 5678", abbot_name: "พระครูทดสอบ", treasurer_name: "นายไวยา" };
+  assert.equal((await call("PUT", "/temple", "abbot", body)).status, 403);
+  assert.equal((await call("PUT", "/temple", "admin", { ...body, name: " " })).status, 400);
+  const r = await call("PUT", "/temple", "admin", body);
+  assert.equal(r.status, 200);
+  const me = (await call("GET", "/me", "viewer")).data;
+  assert.equal(me.temple_name, "วัดทดสอบใหม่");
+  assert.equal(me.temple_profile.address, "1 ม.2 ต.ทดสอบ");
+});

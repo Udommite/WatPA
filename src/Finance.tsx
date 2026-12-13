@@ -662,7 +662,7 @@ export default function Finance({ user }: { user: any }) {
                                     amount: Number(e.amount),
                                     category: e.category_name,
                                     direction: e.direction,
-                                  }),
+                                  }, user.temple_profile || {}),
                                   "ใบสำคัญ " + e.receipt_no,
                                 )
                               }
