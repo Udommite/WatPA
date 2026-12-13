@@ -63,6 +63,8 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
 import DescriptionIcon from "@mui/icons-material/Description";
 import AddIcon from "@mui/icons-material/Add";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import { useDraft } from "./draft";
 import WifiIcon from "@mui/icons-material/Wifi";
 import WifiOffIcon from "@mui/icons-material/WifiOff";
 import ListItem from "@mui/material/ListItem";
@@ -642,8 +644,40 @@ function App() {
         </Drawer>
       )}
       <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 1.5, sm: 2, md: 3 } }}>
-        <Marquee text={user.temple_profile?.announcement || ""} />
+        {user.temple_profile?.announcement_on && user.temple_profile?.announcement?.trim() && (
+          <Marquee text={user.temple_profile.announcement} />
+        )}
         <Toolbar />
+        {edit !== undefined ? (
+          <AssetForm
+            old={edit}
+            cats={cats}
+            locs={locs}
+            pathName={pathName}
+            user={user}
+            nextCode={String(
+              assets.reduce(
+                (m, a) =>
+                  Math.max(m, /^\d+$/.test(a.data.code) ? Number(a.data.code) : 0),
+                0,
+              ) + 1,
+            )}
+            onClose={() => setEdit(undefined)}
+            onSave={async (d, files, reason) => {
+              const row = await store.save(
+                "asset",
+                assetSchema.parse(d),
+                edit || undefined,
+                reason,
+              );
+              for (const f of files) await store.addPhoto(row.id, f, "");
+              setEdit(undefined);
+              await refresh();
+              void sync();
+            }}
+          />
+        ) : (
+          <>
         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 2 }}>
           <Typography variant="h5" component="h1">
             {nav[page][0]}
@@ -1123,36 +1157,9 @@ function App() {
         <Typography component="footer" variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", mt: 3 }}>
           WatPA
         </Typography>
+          </>
+        )}
       </Box>
-      {edit !== undefined && (
-        <AssetForm
-          old={edit}
-          cats={cats}
-          locs={locs}
-          pathName={pathName}
-          user={user}
-          nextCode={String(
-            assets.reduce(
-              (m, a) =>
-                Math.max(m, /^\d+$/.test(a.data.code) ? Number(a.data.code) : 0),
-              0,
-            ) + 1,
-          )}
-          onClose={() => setEdit(undefined)}
-          onSave={async (d, files, reason) => {
-            const row = await store.save(
-              "asset",
-              assetSchema.parse(d),
-              edit || undefined,
-              reason,
-            );
-            for (const f of files) await store.addPhoto(row.id, f, "");
-            setEdit(undefined);
-            await refresh();
-            void sync();
-          }}
-        />
-      )}
       <Drawer
         anchor="right"
         open={!!detail}
@@ -1505,7 +1512,8 @@ function AssetForm({
   onClose: () => void;
   onSave: (d: any, f: File[], r: string) => Promise<void>;
 }) {
-  const [d, setD] = useState<any>(
+  const dr = useDraft<any>(
+      old ? null : "asset:" + user.id,
       old
         ? { show_in_form: true, size: "small", ...old.data }
         : {
@@ -1532,8 +1540,10 @@ function AssetForm({
             official: {},
             metadata: {},
           },
-    ),
-    [qty, setQty] = useState(old && old.data.quantity !== 1 ? String(old.data.quantity) : ""),
+    );
+  const d = dr.value;
+  const setD = dr.setValue;
+  const [qty, setQty] = useState(old && old.data.quantity !== 1 ? String(old.data.quantity) : ""),
     [files, setFiles] = useState<File[]>([]),
     [reason, setReason] = useState(""),
     [unlocked, setUnlocked] = useState(false),
@@ -1565,7 +1575,28 @@ function AssetForm({
   const locked = !!old && !unlocked;
   const grid = { display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } };
   return (
-    <Modal title={old ? "แก้ไขข้อมูลทรัพย์สิน" : "เพิ่มทรัพย์สินใหม่"} onClose={onClose}>
+    <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 900, mx: "auto" }}>
+      <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 2 }}>
+        <IconButton aria-label="กลับ" onClick={() => void dr.leave(onClose)}>
+          <ArrowBackIcon />
+        </IconButton>
+        <Typography variant="h5" component="h2">
+          {old ? "แก้ไขทรัพย์สิน" : "เพิ่มทรัพย์สิน"}
+        </Typography>
+      </Stack>
+      {dr.restored && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={dr.discardRestored}>
+              ทิ้งแบบร่าง
+            </Button>
+          }
+        >
+          กำลังใช้แบบร่างที่บันทึกไว้
+        </Alert>
+      )}
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -1573,6 +1604,7 @@ function AssetForm({
           try {
             const n = qty.trim() === "" ? 1 : Number(qty);
             await onSave({ ...d, quantity: n }, files, reason);
+            dr.done();
           } catch (e: any) {
             setError(e.message);
           } finally {
@@ -1797,7 +1829,7 @@ function AssetForm({
         />
         {error && <Alert severity="error">{error}</Alert>}
         <FormActions>
-          <Button type="button" variant="text" onClick={onClose}>
+          <Button type="button" variant="text" onClick={() => void dr.leave(onClose)}>
             ยกเลิก
           </Button>
           <Button type="submit" variant="contained" disabled={busy}>
@@ -1805,7 +1837,7 @@ function AssetForm({
           </Button>
         </FormActions>
       </form>
-    </Modal>
+    </Paper>
   );
 }
 function Taxonomy({

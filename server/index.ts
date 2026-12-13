@@ -132,6 +132,7 @@ app.put("/api/temple", async (req, res) => {
       treasurer_name: z.string().trim().max(200).default(""),
       welcome: z.string().trim().max(200).default(""),
       announcement: z.string().trim().max(500).default(""),
+      announcement_on: z.boolean().default(false),
     })
     .parse(req.body);
   const { name, ...profile } = d;

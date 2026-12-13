@@ -103,10 +103,19 @@ export type YearSummary = {
   year: number; // พ.ศ.
   carry: number; // ยอดยกมา
   firstMonth?: string; // e.g. "ม.ค.-69"
+  // A custom period (dates in ค.ศ. as YYYY-MM-DD). Without them the form covers the whole year.
+  from?: string;
+  to?: string;
   receipts: SummaryRow[];
   payments: SummaryRow[];
 };
 // Baht and satang columns: satang show "-" when zero, as in the manual's sample.
+const thaiMonthsLong = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
+// "13 ธันวาคม 2569" from an ISO (ค.ศ.) date.
+export const thaiDate = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${thaiMonthsLong[m - 1]} ${y + 543}`;
+};
 const split = (n: number) => {
   const cents = Math.round(Math.abs(n) * 100);
   return [
@@ -166,7 +175,7 @@ export function incomeExpenseHtml(
         ? total("รวมรายรับ", receiptTotal) + total("รวมทั้งสิ้น", grandLeft)
         : total("รวมรายจ่าย", paymentTotal) +
           total(
-            `ยอดคงเหลือ ณ วันที่ ${summary ? "31 ธันวาคม " + summary.year : dots(24)}`,
+            `ยอดคงเหลือ ณ วันที่ ${summary ? (summary.to ? thaiDate(summary.to) : "31 ธันวาคม " + summary.year) : dots(24)}`,
             balance,
           ) +
           total("รวมทั้งสิ้น", paymentTotal + balance);
@@ -192,7 +201,7 @@ p.c{margin:0}
     const last = p === pages - 1;
     return `<section class="sheet"><p class="r0">(แบบที่ 1 สำหรับวัด)</p>
 <h1 class="title" style="margin:0">สรุปบัญชีรายรับ - รายจ่าย</h1>
-<p class="c">ประจำปี ${summary ? summary.year + " (วันที่ 1 มกราคม - 31 ธันวาคม " + summary.year + ")" : dots(10) + " (วันที่ " + dots(14) + " - " + dots(14) + ")"}</p>
+<p class="c">${summary && summary.from && summary.to ? "ตั้งแต่วันที่ " + thaiDate(summary.from) + " ถึงวันที่ " + thaiDate(summary.to) : "ประจำปี " + (summary ? summary.year + " (วันที่ 1 มกราคม - 31 ธันวาคม " + summary.year + ")" : dots(10) + " (วันที่ " + dots(14) + " - " + dots(14) + ")")}</p>
 <p class="c">วัด ${esc(name)} ตำบล${dots(18)} อำเภอ${dots(18)} จังหวัด${dots(18)}</p>
 <div class="wrap">${side("in", left, last, p)}${side("out", right, last, p)}</div>
 ${last ? `<div class="sig">${sign("ตรวจถูกต้องแล้ว", "เจ้าอาวาส")}${sign("ผู้จัดทำบัญชี", "ไวยาวัจกร")}</div>` : ""}</section>`;
@@ -206,6 +215,7 @@ export function balanceReportHtml(
   year: number,
   month: number,
   accounts: { name: string; kind: string; account_no: string; balance: number }[],
+  asOf?: string, // ISO date (ค.ศ.); when given it replaces the month-end date
 ) {
   const months = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
   const last = new Date(year - 543, month, 0).getDate();
@@ -228,7 +238,7 @@ export function balanceReportHtml(
     "รายงานเงินคงเหลือประจำเดือน",
     `<h1 class="title">รายงานเงินคงเหลือประจำเดือน</h1>
 <p class="c">วัด ${esc(shortName(temple))}</p>
-<p class="c">ณ วันที่ ${last} ${months[month - 1]} พ.ศ. ${year}</p>
+<p class="c">ณ วันที่ ${asOf ? thaiDate(asOf) : `${last} ${months[month - 1]} พ.ศ. ${year}`}</p>
 <table class="g" style="margin-top:6mm"><colgroup><col><col style="width:16%"><col style="width:22%"><col style="width:22%"></colgroup>
 <thead><tr><th>บัญชี</th><th>ประเภท</th><th>เลขที่บัญชี</th><th>คงเหลือ (บาท)</th></tr></thead>
 <tbody>${rows}

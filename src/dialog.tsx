@@ -146,3 +146,32 @@ function Toast({
 }
 export const notify = (title: string, icon: "success" | "error" | "info" = "success") =>
   mount<void>((done) => <Toast title={title} icon={icon} done={done} />);
+
+// Leaving a big form with unsaved changes: save a draft, discard it, or keep editing.
+function Leave({ done }: { done: (v: "save" | "discard" | "stay") => void }) {
+  const [open, setOpen] = useState(true);
+  const close = (v: "save" | "discard" | "stay") => {
+    setOpen(false);
+    done(v);
+  };
+  return (
+    <Dialog open={open} onClose={() => close("stay")} maxWidth="xs" fullWidth>
+      <DialogTitle>ข้อมูลที่กรอกยังไม่ได้บันทึก</DialogTitle>
+      <DialogContent>
+        <DialogContentText>จะบันทึกเป็นแบบร่างไว้กลับมาแก้ต่อ หรือทิ้งแบบร่างนี้?</DialogContentText>
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
+        <Button autoFocus onClick={() => close("stay")}>
+          กลับไปแก้ต่อ
+        </Button>
+        <Button color="error" onClick={() => close("discard")}>
+          ทิ้งแบบร่าง
+        </Button>
+        <Button variant="contained" onClick={() => close("save")}>
+          บันทึกแบบร่าง
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+export const leaveDialog = () => mount<"save" | "discard" | "stay">((done) => <Leave done={done} />);

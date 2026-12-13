@@ -43,11 +43,13 @@ import {
   useTheme,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CloseIcon from "@mui/icons-material/Close";
 import EventIcon from "@mui/icons-material/Event";
 import PrintIcon from "@mui/icons-material/Print";
 import { admin, canWrite, isAbbot, isTreasurer, signerLabels } from "../shared/model";
 import * as store from "./store";
+import { useDraft } from "./draft";
 import {
   incomeExpenseHtml,
   balanceReportHtml,
@@ -78,11 +80,26 @@ const be = (d: string) => {
   const [y, m, day] = d.split("-").map(Number);
   return `${day}/${m}/${y + 543}`;
 };
+const thaiLong = (d: string) => {
+  const [y, m, day] = d.split("-").map(Number);
+  return `${day} ${thaiMonths[m - 1]} ${y + 543}`;
+};
 const today = () => new Date().toLocaleDateString("sv-SE");
 const kinds: Record<string, string> = {
   receipt: "ใบเสร็จรับเงิน",
   invoice: "ใบแจ้งหนี้",
   voucher: "ใบสำคัญรับเงิน (ไม่มีใบเสร็จ)",
+};
+const addDays = (iso: string, n: number) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
+const addMonths = (iso: string, n: number) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + n, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(d, last));
+  return t.toISOString().slice(0, 10);
 };
 const counted = (e: any) => !e.needs_signatures || e.sig_count >= 2;
 const sum = (list: any[]) => list.reduce((s, e) => s + Number(e.amount), 0);
@@ -107,7 +124,10 @@ export default function Finance({ user }: { user: any }) {
     [history, setHistory] = useState<any[]>([]),
     [busy, setBusy] = useState(false),
     [attachFor, setAttachFor] = useState<any>(null),
-    [statementOpen, setStatementOpen] = useState(false);
+    [statementOpen, setStatementOpen] = useState(false),
+    [newOpen, setNewOpen] = useState(false),
+    [rangeFrom, setRangeFrom] = useState(() => today().slice(0, 8) + "01"),
+    [rangeTo, setRangeTo] = useState(today);
   const mobile = useMediaQuery(useTheme().breakpoints.down("md"));
   const write = canWrite(user, "finance"),
     abbot = isAbbot(user),
@@ -265,28 +285,33 @@ export default function Finance({ user }: { user: any }) {
   const pendingCheck = entries.filter((e) => e.status === "pending").length,
     pendingSign = entries.filter((e) => e.needs_signatures && e.sig_count < 2)
       .length;
+  const rangeOk = !!rangeFrom && !!rangeTo && rangeFrom <= rangeTo;
   const yearSummary = (): YearSummary => {
-    const carryDate = `${year - 543}-01-01`;
+    const from = rangeFrom,
+      to = rangeTo;
     const carry =
       accounts.reduce((s, a) => s + Number(a.opening_balance), 0) +
       entries
-        .filter((e) => e.entry_date < carryDate && counted(e))
+        .filter((e) => e.entry_date < from && counted(e))
         .reduce((s, e) => s + (e.direction === "in" ? 1 : -1) * Number(e.amount), 0);
+    const inRange = entries.filter((e) => counted(e) && e.entry_date >= from && e.entry_date <= to);
+    const [fy, fm] = from.split("-").map(Number),
+      [ty, tm] = to.split("-").map(Number);
     const rows = (direction: string) => {
       const out: { month: string; day: string; label: string; amount: number }[] = [];
-      for (let m = 1; m <= 12; m++) {
+      for (let y = fy, m = fm; y < ty || (y === ty && m <= tm); m === 12 ? ((m = 1), y++) : m++) {
         const map = new Map<string, number>();
-        for (const e of inYear.filter(
+        for (const e of inRange.filter(
           (x) =>
-            counted(x) &&
             x.direction === direction &&
+            Number(x.entry_date.slice(0, 4)) === y &&
             Number(x.entry_date.slice(5, 7)) === m,
         ))
           map.set(e.category_name, (map.get(e.category_name) || 0) + Number(e.amount));
         for (const [label, amount] of map)
           out.push({
-            month: `${thaiMonths[m - 1]}-${String(year % 100)}`,
-            day: String(new Date(year - 543, m, 0).getDate()),
+            month: `${thaiMonths[m - 1]}-${String((y + 543) % 100).padStart(2, "0")}`,
+            day: String(new Date(y, m, 0).getDate()),
             label,
             amount,
           });
@@ -294,12 +319,29 @@ export default function Finance({ user }: { user: any }) {
       return out;
     };
     return {
-      year,
+      year: ty + 543,
+      from,
+      to,
       carry,
-      firstMonth: `${thaiMonths[0]}-${String(year % 100)}`,
+      firstMonth: `${thaiMonths[fm - 1]}-${String((fy + 543) % 100).padStart(2, "0")}`,
       receipts: rows("in"),
       payments: rows("out"),
     };
+  };
+  const balanceTo = (acc: any, to: string) =>
+    Number(acc.opening_balance) +
+    entries
+      .filter((e) => e.account_id === acc.id && e.entry_date <= to && counted(e))
+      .reduce((s, e) => s + (e.direction === "in" ? 1 : -1) * Number(e.amount), 0);
+  const shortcuts: [string, string][] = [
+    ["สัปดาห์", addDays(today(), -6)],
+    ["เดือน", addDays(addMonths(today(), -1), 1)],
+    ["3 เดือน", addDays(addMonths(today(), -3), 1)],
+    ["ปี", addDays(addMonths(today(), -12), 1)],
+  ];
+  const setRange = (f: string, t: string) => {
+    setRangeFrom(f);
+    setRangeTo(t);
   };
   const base = location.origin + "/fonts/";
   // Everything that can be done to one entry; shown in the side panel.
@@ -367,6 +409,8 @@ export default function Finance({ user }: { user: any }) {
           variant="outlined"
           onClick={() => {
             setOpen("");
+            setNewOpen(false);
+            setTab("รายการรับ-จ่าย");
             setEdit(e);
           }}
         >
@@ -546,10 +590,10 @@ export default function Finance({ user }: { user: any }) {
                             variant="outlined"
                             color="inherit"
                             onClick={() => {
-                              if (k === "year") setYear(Number(v) + 543);
+                              if (k === "year") setRange(`${v}-01-01`, `${v}-12-31`);
                               else {
-                                setYear(Number(v.slice(0, 4)) + 543);
-                                setMonth(Number(v.slice(5)));
+                                const last = new Date(Number(v.slice(0, 4)), Number(v.slice(5)), 0).getDate();
+                                setRange(`${v}-01`, `${v}-${String(last).padStart(2, "0")}`);
                               }
                               setTab("พิมพ์รายงาน");
                             }}
@@ -717,15 +761,37 @@ export default function Finance({ user }: { user: any }) {
         </>
       )}
       {tab === "รายการรับ-จ่าย" && (
-        <>
-          {write && (
-            <EntryForm
+        edit ? (
+          <EditDialog
+            entry={edit}
+            dateEditable={abbot}
+            loans={d.loans}
+            accounts={accounts}
+            cats={cats}
+            onClose={() => setEdit(null)}
+            onSave={(body: any) =>
+              act(async () => {
+                await store.api("/fin/entries/" + edit.id, {
+                  method: "PUT",
+                  body: JSON.stringify(body),
+                });
+                setEdit(null);
+              }, "แก้ไขรายการแล้ว ผู้บันทึกจะเห็นหมายเหตุที่เขียนไว้")
+            }
+          />
+        ) : newOpen ? (
+            <EntryFields
+              title="บันทึกรายการใหม่"
+              onClose={() => setNewOpen(false)}
+              draftKey={"entry:" + user.id}
               loans={d.loans}
               accounts={accounts}
               cats={cats}
+              withFile
               busy={busy}
-              onSave={(body: any, file: File | null) =>
-                act(async () => {
+              submitLabel="บันทึกรายการ"
+              onSubmit={async (body: any, file: File | null) => {
+                const ok = await act(async () => {
                   const r = await store.api("/fin/entries", {
                     method: "POST",
                     body: JSON.stringify(body),
@@ -743,9 +809,19 @@ export default function Finance({ user }: { user: any }) {
                       r.receipt_no +
                       " (แก้ไขเองไม่ได้ ต้องให้เจ้าอาวาสแก้ไข)",
                   );
-                })
-              }
+                });
+                if (ok) setNewOpen(false);
+                return ok;
+              }}
             />
+        ) : (
+        <>
+          {write && (
+            <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+              <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewOpen(true)}>
+                บันทึกรายการใหม่
+              </Button>
+            </Stack>
           )}
           <Paper variant="outlined" sx={{ p: 2 }} component="section">
             {sectionTitle("รายการทั้งหมด")}
@@ -883,8 +959,11 @@ export default function Finance({ user }: { user: any }) {
             </Stack>
           </Paper>
         </>
+        )
       )}
-      {tab === "เงินคงเหลือและ Statement" && (
+      {tab === "เงินคงเหลือและ Statement" && (statementOpen ? (
+        <StatementForm accounts={accounts} busy={busy} act={act} userId={user.id} onClose={() => setStatementOpen(false)} />
+      ) : (
         <>
           <Paper variant="outlined" sx={{ p: 2 }} component="section">
             {sectionTitle("เงินคงเหลือตอนนี้")}
@@ -939,66 +1018,6 @@ export default function Finance({ user }: { user: any }) {
                 </Button>
               )}
             </Stack>
-            {statementOpen && (
-              <Modal title="เพิ่ม Statement ธนาคาร" onClose={() => setStatementOpen(false)}>
-                <form
-                  onSubmit={(ev) => {
-                    ev.preventDefault();
-                    const form = ev.currentTarget;
-                    void act(async () => {
-                      await store.api("/fin/statements", {
-                        method: "POST",
-                        body: new FormData(form),
-                      });
-                    }, "บันทึก Statement แล้ว").then((ok) => ok && setStatementOpen(false));
-                  }}
-                >
-                  <TextField
-                    select
-                    label="บัญชีธนาคาร"
-                    name="account_id"
-                    required
-                    defaultValue={accounts.find((a) => a.kind === "bank")?.id ?? ""}
-                    slotProps={nativeSel}
-                  >
-                    {accounts
-                      .filter((a) => a.kind === "bank")
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                  </TextField>
-                  <TextField
-                    label="เดือน"
-                    name="month"
-                    type="month"
-                    required
-                    slotProps={{ inputLabel: { shrink: true } }}
-                  />
-                  <TextField
-                    label="ยอดคงเหลือสิ้นเดือนตาม Statement"
-                    name="closing_balance"
-                    type="number"
-                    slotProps={{ htmlInput: { step: "0.01" } }}
-                  />
-                  <FileDrop
-                    name="file"
-                    required
-                    label="ลากไฟล์ Statement มาวางที่นี่"
-                    accept="application/pdf,image/jpeg,image/png,image/webp"
-                  />
-                  <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
-                    <Button type="button" variant="outlined" onClick={() => setStatementOpen(false)}>
-                      ยกเลิก
-                    </Button>
-                    <Button type="submit" variant="contained" disabled={busy}>
-                      บันทึก Statement
-                    </Button>
-                  </Stack>
-                </form>
-              </Modal>
-            )}
             <TableContainer>
               <Table size="small">
                 <TableHead>
@@ -1070,15 +1089,48 @@ export default function Finance({ user }: { user: any }) {
             </TableContainer>
           </Paper>
         </>
-      )}
+      ))}
       {tab === "พิมพ์รายงาน" && (
         <Paper variant="outlined" sx={{ p: 2 }} component="section">
           {sectionTitle("พิมพ์รายงานส่งสำนักงานพระพุทธศาสนา")}
           <Stack spacing={2}>
-            {periodPicker}
+            <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
+              {shortcuts.map(([label, f]) => (
+                <Chip
+                  key={label}
+                  label={label}
+                  clickable
+                  color={rangeFrom === f && rangeTo === today() ? "primary" : "default"}
+                  variant={rangeFrom === f && rangeTo === today() ? "filled" : "outlined"}
+                  onClick={() => setRange(f, today())}
+                />
+              ))}
+            </Stack>
+            <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 2 }}>
+              <TextField
+                size="small"
+                type="date"
+                label="ตั้งแต่วันที่"
+                value={rangeFrom}
+                onChange={(e) => setRangeFrom(e.target.value)}
+                error={!rangeOk}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+              <TextField
+                size="small"
+                type="date"
+                label="ถึงวันที่"
+                value={rangeTo}
+                onChange={(e) => setRangeTo(e.target.value)}
+                error={!rangeOk}
+                helperText={!rangeOk ? "วันที่เริ่มต้นต้องไม่เกินวันที่สิ้นสุด" : undefined}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Stack>
             <Stack direction={{ xs: "column", md: "row" }} sx={{ gap: 1.5 }}>
               <Button
                 variant="contained"
+                disabled={!rangeOk}
                 startIcon={<PrintIcon />}
                 onClick={() =>
                   openPreview(
@@ -1087,29 +1139,31 @@ export default function Finance({ user }: { user: any }) {
                   )
                 }
               >
-                ดูตัวอย่างและบันทึก PDF: สรุปรายรับ-รายจ่าย ปี {year}
+                ดูตัวอย่างและบันทึก PDF: สรุปรายรับ-รายจ่าย
               </Button>
               <Button
                 variant="outlined"
+                disabled={!rangeOk}
                 startIcon={<PrintIcon />}
                 onClick={() =>
                   openPreview(
                     balanceReportHtml(
                       user.temple_name,
                       base,
-                      year,
-                      month || 12,
+                      Number(rangeTo.slice(0, 4)) + 543,
+                      Number(rangeTo.slice(5, 7)),
                       accounts.map((a) => ({
                         name: a.name,
                         kind: a.kind,
                         account_no: a.account_no,
-                        balance: balanceAt(a, year, month || 12),
+                        balance: balanceTo(a, rangeTo),
                       })),
+                      rangeTo,
                     ),
                   )
                 }
               >
-                ดูตัวอย่างและบันทึก PDF: เงินคงเหลือสิ้นเดือน {thaiMonths[(month || 12) - 1]} {year}
+                ดูตัวอย่างและบันทึก PDF: เงินคงเหลือ ณ วันที่ {rangeTo ? thaiLong(rangeTo) : ""}
               </Button>
             </Stack>
           </Stack>
@@ -1262,25 +1316,6 @@ export default function Finance({ user }: { user: any }) {
           </Stack>
         )}
       </Drawer>
-      {edit && (
-        <EditDialog
-          entry={edit}
-          dateEditable={abbot}
-          loans={d.loans}
-          accounts={accounts}
-          cats={cats}
-          onClose={() => setEdit(null)}
-          onSave={(body: any) =>
-            act(async () => {
-              await store.api("/fin/entries/" + edit.id, {
-                method: "PUT",
-                body: JSON.stringify(body),
-              });
-              setEdit(null);
-            }, "แก้ไขรายการแล้ว ผู้บันทึกจะเห็นหมายเหตุที่เขียนไว้")
-          }
-        />
-      )}
     </Stack>
   );
 }
@@ -1296,8 +1331,12 @@ function EntryFields({
   busy,
   submitLabel,
   onSubmit,
+  title,
+  onClose,
+  draftKey = null,
 }: any) {
-  const [e, setE] = useState<any>(
+  const dr = useDraft<any>(
+    draftKey,
     init || {
       direction: "out",
       entry_date: today(),
@@ -1311,6 +1350,8 @@ function EntryFields({
       loan_entry_id: null,
     },
   );
+  const e = dr.value,
+    setE = dr.setValue;
   const [note, setNote] = useState(""),
     [file, setFile] = useState<File | null>(null);
   const set = (k: string, v: any) => setE({ ...e, [k]: v });
@@ -1322,19 +1363,35 @@ function EntryFields({
     (l: any) => l.outstanding > 0 || l.id === e.loan_entry_id,
   );
   return (
+    <InPage title={title} onBack={() => void dr.leave(onClose)}>
+    {dr.restored && (
+      <Alert
+        severity="info"
+        sx={{ mb: 2 }}
+        action={
+          <Button color="inherit" size="small" onClick={dr.discardRestored}>
+            ทิ้งแบบร่าง
+          </Button>
+        }
+      >
+        กำลังใช้แบบร่างที่บันทึกไว้
+      </Alert>
+    )}
     <form
       onSubmit={(ev) => {
         ev.preventDefault();
-        onSubmit(
-          {
-            ...e,
-            amount: Number(e.amount),
-            needs_signatures: forced || e.needs_signatures,
-            loan_entry_id: repay ? e.loan_entry_id : null,
-            ...(withNote ? { note } : {}),
-          },
-          file,
-        );
+        void Promise.resolve(
+          onSubmit(
+            {
+              ...e,
+              amount: Number(e.amount),
+              needs_signatures: forced || e.needs_signatures,
+              loan_entry_id: repay ? e.loan_entry_id : null,
+              ...(withNote ? { note } : {}),
+            },
+            file,
+          ),
+        ).then((ok) => ok && dr.done());
       }}
     >
       <FormControl component="fieldset">
@@ -1479,45 +1536,131 @@ function EntryFields({
           onChange={(x) => setNote(x.target.value)}
         />
       )}
-      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+        <Button type="button" variant="outlined" onClick={() => void dr.leave(onClose)}>
+          ยกเลิก
+        </Button>
         <Button type="submit" variant="contained" disabled={busy}>
           {submitLabel}
         </Button>
       </Stack>
     </form>
+    </InPage>
   );
 }
-function EntryForm({ accounts, cats, loans, busy, onSave }: any) {
-  const [open, setOpen] = useState(false);
+function StatementForm({ accounts, busy, act, userId, onClose }: any) {
+  const dr = useDraft<any>("statement:" + userId, {
+    account_id: accounts.find((a: any) => a.kind === "bank")?.id ?? "",
+    month: "",
+    closing_balance: "",
+  });
+  const v = dr.value;
+  const set = (k: string, x: string) => dr.setValue({ ...v, [k]: x });
   return (
-    <>
-      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)}>
-          บันทึกรายการใหม่
-        </Button>
-      </Stack>
-      {open && (
-        <Modal title="บันทึกรายการใหม่" onClose={() => setOpen(false)}>
-          <EntryFields
-            loans={loans}
-            accounts={accounts}
-            cats={cats}
-            withFile
-            busy={busy}
-            submitLabel="บันทึกรายการ"
-            onSubmit={async (body: any, file: File | null) => {
-              if (await onSave(body, file)) setOpen(false);
-            }}
-          />
-        </Modal>
+    <InPage title="เพิ่ม Statement ธนาคาร" onBack={() => void dr.leave(onClose)}>
+      {dr.restored && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={dr.discardRestored}>
+              ทิ้งแบบร่าง
+            </Button>
+          }
+        >
+          กำลังใช้แบบร่างที่บันทึกไว้
+        </Alert>
       )}
-    </>
+      <form
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          const form = ev.currentTarget;
+          void act(async () => {
+            await store.api("/fin/statements", {
+              method: "POST",
+              body: new FormData(form),
+            });
+          }, "บันทึก Statement แล้ว").then((ok: boolean) => {
+            if (ok) {
+              dr.done();
+              onClose();
+            }
+          });
+        }}
+      >
+        <TextField
+          select
+          label="บัญชีธนาคาร"
+          name="account_id"
+          required
+          value={v.account_id}
+          onChange={(x) => set("account_id", x.target.value)}
+          slotProps={nativeSel}
+        >
+          {accounts
+            .filter((a: any) => a.kind === "bank")
+            .map((a: any) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+        </TextField>
+        <TextField
+          label="เดือน"
+          name="month"
+          type="month"
+          required
+          value={v.month}
+          onChange={(x) => set("month", x.target.value)}
+          slotProps={{ inputLabel: { shrink: true } }}
+        />
+        <TextField
+          label="ยอดคงเหลือสิ้นเดือนตาม Statement"
+          name="closing_balance"
+          type="number"
+          value={v.closing_balance}
+          onChange={(x) => set("closing_balance", x.target.value)}
+          slotProps={{ htmlInput: { step: "0.01" } }}
+        />
+        <FileDrop
+          name="file"
+          required
+          label="ลากไฟล์ Statement มาวางที่นี่"
+          accept="application/pdf,image/jpeg,image/png,image/webp"
+        />
+        <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+          <Button type="button" variant="outlined" onClick={() => void dr.leave(onClose)}>
+            ยกเลิก
+          </Button>
+          <Button type="submit" variant="contained" disabled={busy}>
+            บันทึก Statement
+          </Button>
+        </Stack>
+      </form>
+    </InPage>
+  );
+}
+function InPage({ title, onBack, children }: any) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }} component="section">
+      <Stack direction="row" sx={{ gap: 1, mb: 2, alignItems: "center" }}>
+        <IconButton aria-label="ย้อนกลับ" onClick={onBack}>
+          <ArrowBackIcon />
+        </IconButton>
+        <Typography variant="h6" component="h2">
+          {title}
+        </Typography>
+      </Stack>
+      {children}
+    </Paper>
   );
 }
 function EditDialog({ entry, loans, accounts, cats, dateEditable, onClose, onSave }: any) {
   return (
-    <Modal title="แก้ไขรายการ" onClose={onClose}>
+    <>
       <EntryFields
+        title="แก้ไขรายการ"
+        onClose={onClose}
         init={{
           direction: entry.direction,
           entry_date: entry.entry_date,
@@ -1538,10 +1681,7 @@ function EditDialog({ entry, loans, accounts, cats, dateEditable, onClose, onSav
         submitLabel="บันทึกการแก้ไข"
         onSubmit={(body: any) => onSave(body)}
       />
-      <Button variant="outlined" onClick={onClose}>
-        ยกเลิก
-      </Button>
-    </Modal>
+    </>
   );
 }
 function Setup({ d, act, busy, remove }: any) {
