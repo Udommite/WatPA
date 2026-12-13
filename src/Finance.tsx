@@ -1065,21 +1065,16 @@ function EntryFields({
           </label>
         ))}
       </fieldset>
-      {dateEditable ? (
-        <label>
-          วันที่
-          <input
-            type="date"
-            required
-            value={e.entry_date}
-            onChange={(x) => set("entry_date", x.target.value)}
-          />
-        </label>
-      ) : (
-        <p className="hint">
-          วันที่ของรายการ: {be(e.entry_date)} (ระบบใส่ให้อัตโนมัติตามวันที่บันทึก)
-        </p>
-      )}
+      <label>
+        วันที่
+        <input
+          type="date"
+          required
+          disabled={!dateEditable}
+          value={e.entry_date}
+          onChange={(x) => set("entry_date", x.target.value)}
+        />
+      </label>
       <label>
         บัญชี
         <select
