@@ -3,6 +3,49 @@ import { notify, promptDialog, confirmDialog } from "./dialog";
 import { reminders } from "../shared/reminders";
 import FileDrop from "./FileDrop";
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  Alert,
+  AlertTitle,
+  Box,
+  Button,
+  Card,
+  CardActions,
+  CardContent,
+  Checkbox,
+  Chip,
+  Divider,
+  Drawer,
+  FormControl,
+  FormControlLabel,
+  FormLabel,
+  Grid,
+  IconButton,
+  LinearProgress,
+  Link,
+  List,
+  ListItem,
+  ListItemText,
+  Paper,
+  Radio,
+  RadioGroup,
+  Stack,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tabs,
+  TextField,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
+import AddIcon from "@mui/icons-material/Add";
+import CloseIcon from "@mui/icons-material/Close";
+import EventIcon from "@mui/icons-material/Event";
+import PrintIcon from "@mui/icons-material/Print";
 import { admin, canWrite, isAbbot, signerLabels } from "../shared/model";
 import * as store from "./store";
 import {
@@ -65,6 +108,7 @@ export default function Finance({ user }: { user: any }) {
     [busy, setBusy] = useState(false),
     [attachFor, setAttachFor] = useState<any>(null),
     [statementOpen, setStatementOpen] = useState(false);
+  const mobile = useMediaQuery(useTheme().breakpoints.down("md"));
   const write = canWrite(user, "finance"),
     abbot = isAbbot(user),
     signer = user.role === "abbot" ? "abbot" : user.signer;
@@ -79,6 +123,14 @@ export default function Finance({ user }: { user: any }) {
   useEffect(() => {
     void load();
   }, []);
+  // The side panel shows the history of the entry that is open.
+  useEffect(() => {
+    if (!open) return setHistory([]);
+    store
+      .api("/fin/entries/" + open + "/history")
+      .then(setHistory)
+      .catch((er: any) => setError(er.message));
+  }, [open, d]);
   const act = async (fn: () => Promise<any>, okMessage = "") => {
     setBusy(true);
     try {
@@ -134,11 +186,11 @@ export default function Finance({ user }: { user: any }) {
   };
   if (!d)
     return error ? (
-      <p className="warning" role="alert">
+      <Alert severity="error" role="alert">
         {error}
-      </p>
+      </Alert>
     ) : (
-      <p>กำลังโหลดข้อมูลบัญชี...</p>
+      <Typography>กำลังโหลดข้อมูลบัญชี...</Typography>
     );
   const accounts: any[] = d.accounts,
     cats: any[] = d.categories;
@@ -149,30 +201,37 @@ export default function Finance({ user }: { user: any }) {
     ]),
   ).sort((a, b) => b - a);
   const periodPicker = (
-    <div className="filters">
-      <label>
-        ปี พ.ศ.
-        <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
-          {year_list.map((y) => (
-            <option key={y}>{y}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        เดือน
-        <select
-          value={month}
-          onChange={(e) => setMonth(Number(e.target.value))}
-        >
-          <option value={0}>ทั้งปี</option>
-          {thaiMonths.map((m, i) => (
-            <option key={m} value={i + 1}>
-              {m}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
+    <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 2 }}>
+      <TextField
+        select
+        size="small"
+        label="ปี พ.ศ."
+        value={year}
+        onChange={(e) => setYear(Number(e.target.value))}
+        slotProps={nativeSel}
+        sx={{ minWidth: 140 }}
+      >
+        {year_list.map((y) => (
+          <option key={y}>{y}</option>
+        ))}
+      </TextField>
+      <TextField
+        select
+        size="small"
+        label="เดือน"
+        value={month}
+        onChange={(e) => setMonth(Number(e.target.value))}
+        slotProps={nativeSel}
+        sx={{ minWidth: 140 }}
+      >
+        <option value={0}>ทั้งปี</option>
+        {thaiMonths.map((m, i) => (
+          <option key={m} value={i + 1}>
+            {m}
+          </option>
+        ))}
+      </TextField>
+    </Stack>
   );
   const byCategory = (direction: string) => {
     const map = new Map<string, number>();
@@ -243,204 +302,418 @@ export default function Finance({ user }: { user: any }) {
     };
   };
   const base = location.origin + "/fonts/";
+  // Everything that can be done to one entry; shown in the side panel.
+  const entryActions = (e: any) => (
+    <>
+      {e.needs_signatures &&
+        signer &&
+        !e.signatures.some((s: any) => s.signer === signer) && (
+          <Button
+            variant="outlined"
+            disabled={busy}
+            onClick={() =>
+              void act(
+                () =>
+                  store.api("/fin/entries/" + e.id + "/sign", {
+                    method: "POST",
+                  }),
+                "ลงนามแล้ว",
+              )
+            }
+          >
+            ลงนาม
+          </Button>
+        )}
+      {write && (
+        <Button
+          variant="outlined"
+          onClick={() => {
+            setOpen("");
+            setAttachFor(e);
+          }}
+        >
+          แนบไฟล์
+        </Button>
+      )}
+      {abbot && (
+        <Button
+          variant="outlined"
+          disabled={busy}
+          onClick={async () => {
+            const n = await promptDialog(
+              e.status === "verified"
+                ? "เหตุผลที่ยกเลิกการตรวจ (ถ้ามี)"
+                : "หมายเหตุการตรวจ (ไม่ใส่ก็ได้) หลังตรวจเอกสารตัวจริงแล้ว",
+            );
+            if (n === null) return;
+            void act(
+              () =>
+                store.api("/fin/entries/" + e.id + "/verify", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    status: e.status === "verified" ? "pending" : "verified",
+                    note: n,
+                  }),
+                }),
+              e.status === "verified" ? "ยกเลิกการตรวจแล้ว" : "บันทึกว่าตรวจแล้ว",
+            );
+          }}
+        >
+          {e.status === "verified" ? "ยกเลิกการตรวจ" : "ตรวจแล้ว"}
+        </Button>
+      )}
+      {(abbot || (write && e.created_by === user.id)) && (
+        <Button
+          variant="outlined"
+          onClick={() => {
+            setOpen("");
+            setEdit(e);
+          }}
+        >
+          แก้ไข
+        </Button>
+      )}
+      {(user.signer === "treasurer" || admin(user)) && (
+        <Button
+          variant="outlined"
+          disabled={busy}
+          onClick={() =>
+            void act(
+              () =>
+                store.api("/fin/entries/" + e.id + "/treasurer-check", {
+                  method: "POST",
+                  body: JSON.stringify({ checked: !e.treasurer_by }),
+                }),
+              e.treasurer_by ? "ยกเลิกการตรวจของไวยาวัจกรแล้ว" : "ไวยาวัจกรตรวจแล้ว",
+            )
+          }
+        >
+          {e.treasurer_by ? "ยกเลิกตรวจ (ไวยาวัจกร)" : "ไวยาวัจกรตรวจแล้ว"}
+        </Button>
+      )}
+      {e.receipt_kind === "voucher" && (
+        <Button
+          variant="outlined"
+          onClick={() =>
+            openPreview(
+              voucherHtml(
+                user.temple_name,
+                base,
+                {
+                  no: e.receipt_no,
+                  date: e.entry_date,
+                  detail: e.detail,
+                  amount: Number(e.amount),
+                  category: e.category_name,
+                  direction: e.direction,
+                },
+                user.temple_profile || {},
+              ),
+              "ใบสำคัญ " + e.receipt_no,
+            )
+          }
+        >
+          พิมพ์ใบสำคัญ
+        </Button>
+      )}
+      {admin(user) && (
+        <Button
+          variant="outlined"
+          color="error"
+          disabled={busy}
+          onClick={() =>
+            void remove(
+              "/fin/entries/" + e.id,
+              "ลบรายการนี้?",
+              `${e.detail} จำนวน ${baht(Number(e.amount))} บาท พร้อมไฟล์แนบและลายเซ็น (ประวัติการลบยังเก็บไว้)`,
+              "ลบรายการแล้ว",
+            )
+          }
+        >
+          ลบ
+        </Button>
+      )}
+    </>
+  );
+  const panelEntry = entries.find((x) => x.id === open);
   const firstEntry = entries.length
     ? entries.reduce((m: string, e: any) => (e.entry_date < m ? e.entry_date : m), entries[0].entry_date)
     : null;
   const due = reminders(new Date(), new Set<string>(d.reports_sent || []), firstEntry);
   const openLoanList = (d.loans || []).filter((l: any) => l.outstanding > 0);
-  return (
+  const statusChips = (e: any) => (
+    <Stack direction="row" sx={{ gap: 0.5, flexWrap: "wrap" }}>
+      <Chip
+        size="small"
+        color={e.status === "verified" ? "success" : "warning"}
+        label={e.status === "verified" ? "เจ้าอาวาสตรวจแล้ว" : "รอเจ้าอาวาสตรวจ"}
+      />
+      <Chip
+        size="small"
+        variant="outlined"
+        color={e.treasurer_by ? "success" : "default"}
+        label={
+          e.treasurer_by
+            ? "ไวยาวัจกรตรวจแล้ว (" + e.treasurer_name + ")"
+            : "ไวยาวัจกรยังไม่ตรวจ"
+        }
+      />
+      {e.needs_signatures && (
+        <Chip
+          size="small"
+          variant="outlined"
+          color={e.sig_count >= 2 ? "success" : "warning"}
+          label={`ลงนาม ${e.sig_count}/2 คน`}
+        />
+      )}
+    </Stack>
+  );
+  const entryNotes = (e: any) => (
     <>
-      <div className="tabs" role="tablist">
+      {e.edited && (
+        <Typography variant="caption" color="warning.main" sx={{ display: "block" }}>
+          เจ้าอาวาสแก้ไขเมื่อ {e.last_edit_at && be(String(e.last_edit_at).slice(0, 10))}:{" "}
+          {e.last_edit_note}
+        </Typography>
+      )}
+      {e.verify_note && (
+        <Typography variant="caption" color="warning.main" sx={{ display: "block" }}>
+          หมายเหตุจากเจ้าอาวาส: {e.verify_note}
+        </Typography>
+      )}
+      {e.files.map((f: any) => (
+        <Typography variant="caption" key={f.id} sx={{ display: "block" }}>
+          <Link href={"/api/files/" + f.id} target="_blank" rel="noreferrer">
+            ไฟล์แนบ: {f.name}
+          </Link>
+        </Typography>
+      ))}
+    </>
+  );
+  const sectionTitle = (text: string) => (
+    <Typography variant="h6" component="h3" gutterBottom>
+      {text}
+    </Typography>
+  );
+  const levelSeverity = { overdue: "error", soon: "warning", upcoming: "info" } as const;
+  return (
+    <Stack spacing={2}>
+      <Tabs
+        value={tab}
+        onChange={(_, v) => setTab(v)}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        sx={{ borderBottom: 1, borderColor: "divider" }}
+      >
         {tabs
           .filter((t) => t !== "ตั้งค่าบัญชี" || admin(user))
           .map((t) => (
-            <button
-              key={t}
-              role="tab"
-              className={tab === t ? "active" : ""}
-              onClick={() => setTab(t)}
-            >
-              {t}
-            </button>
+            <Tab key={t} value={t} label={t} />
           ))}
-      </div>
+      </Tabs>
       {error && (
-        <p className="warning" role="alert">
+        <Alert severity="error" role="alert">
           {error}
-        </p>
+        </Alert>
       )}
-      {note && <p role="status">{note}</p>}
+      {note && (
+        <Alert severity="success" role="status">
+          {note}
+        </Alert>
+      )}
       {tab === "ภาพรวม" && (
         <>
           {due.length > 0 && (
-            <section className="panel reminders" aria-label="กำหนดส่งรายงาน">
-              <h3>กำหนดส่งรายงาน</h3>
-              {due.map((r) => {
-                const [k, v] = r.key.split(":");
-                const label =
-                  k === "month"
-                    ? `รายงานเงินคงเหลือสิ้นเดือน ${thaiMonths[Number(v.slice(5)) - 1]} ${Number(v.slice(0, 4)) + 543}`
-                    : `สรุปบัญชีรายรับ-รายจ่ายประจำปี ${Number(v) + 543}`;
-                return (
-                  <div className={"reminder " + r.level} key={r.key}>
-                    <span>
-                      <strong>{label}</strong>
-                      <small>
-                        กำหนดส่ง {be(r.due)} {" - "}
-                        {r.daysLeft < 0
-                          ? `เลยกำหนด ${-r.daysLeft} วัน`
-                          : r.daysLeft === 0
-                            ? "ครบกำหนดวันนี้"
-                            : `อีก ${r.daysLeft} วัน`}
-                      </small>
-                    </span>
-                    <button
-                      onClick={() => {
-                        if (k === "year") setYear(Number(v) + 543);
-                        else {
-                          setYear(Number(v.slice(0, 4)) + 543);
-                          setMonth(Number(v.slice(5)));
-                        }
-                        setTab("พิมพ์รายงาน");
-                      }}
+            <Paper variant="outlined" sx={{ p: 2 }} component="section" aria-label="กำหนดส่งรายงาน">
+              {sectionTitle("กำหนดส่งรายงาน")}
+              <Stack spacing={1}>
+                {due.map((r) => {
+                  const [k, v] = r.key.split(":");
+                  const label =
+                    k === "month"
+                      ? `รายงานเงินคงเหลือสิ้นเดือน ${thaiMonths[Number(v.slice(5)) - 1]} ${Number(v.slice(0, 4)) + 543}`
+                      : `สรุปบัญชีรายรับ-รายจ่ายประจำปี ${Number(v) + 543}`;
+                  return (
+                    <Alert
+                      key={r.key}
+                      severity={levelSeverity[r.level]}
+                      icon={<EventIcon />}
+                      action={
+                        <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            onClick={() => {
+                              if (k === "year") setYear(Number(v) + 543);
+                              else {
+                                setYear(Number(v.slice(0, 4)) + 543);
+                                setMonth(Number(v.slice(5)));
+                              }
+                              setTab("พิมพ์รายงาน");
+                            }}
+                          >
+                            เปิดรายงาน
+                          </Button>
+                          {write && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="inherit"
+                              disabled={busy}
+                              onClick={() =>
+                                void act(
+                                  () =>
+                                    store.api("/fin/reports-sent", {
+                                      method: "POST",
+                                      body: JSON.stringify({ period: r.key }),
+                                    }),
+                                  "บันทึกว่าส่งแล้ว",
+                                )
+                              }
+                            >
+                              ส่งแล้ว
+                            </Button>
+                          )}
+                        </Stack>
+                      }
+                      sx={{ alignItems: "center", flexWrap: "wrap", "& .MuiAlert-action": { ml: "auto" } }}
                     >
-                      เปิดรายงาน
-                    </button>
-                    {write && (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void act(
-                            () =>
-                              store.api("/fin/reports-sent", {
-                                method: "POST",
-                                body: JSON.stringify({ period: r.key }),
-                              }),
-                            "บันทึกว่าส่งแล้ว",
-                          )
-                        }
-                      >
-                        ส่งแล้ว
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </section>
+                      <AlertTitle sx={{ mb: 0 }}>{label}</AlertTitle>
+                      กำหนดส่ง {be(r.due)} {" - "}
+                      {r.daysLeft < 0
+                        ? `เลยกำหนด ${-r.daysLeft} วัน`
+                        : r.daysLeft === 0
+                          ? "ครบกำหนดวันนี้"
+                          : `อีก ${r.daysLeft} วัน`}
+                    </Alert>
+                  );
+                })}
+              </Stack>
+            </Paper>
           )}
           {openLoanList.length > 0 && (
-            <section className="panel">
-              <h3>เงินยืมที่ยังไม่ได้คืน</h3>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>วันที่ยืม</th>
-                      <th>รายละเอียด</th>
-                      <th>ยอดยืม</th>
-                      <th>คืนแล้ว</th>
-                      <th>ค้างคืน</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+            <Paper variant="outlined" sx={{ p: 2 }} component="section">
+              {sectionTitle("เงินยืมที่ยังไม่ได้คืน")}
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>วันที่ยืม</TableCell>
+                      <TableCell>รายละเอียด</TableCell>
+                      <TableCell align="right">ยอดยืม</TableCell>
+                      <TableCell align="right">คืนแล้ว</TableCell>
+                      <TableCell align="right">ค้างคืน</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
                     {openLoanList.map((l: any) => (
-                      <tr key={l.id}>
-                        <td>{be(l.entry_date)}</td>
-                        <td>{l.detail}</td>
-                        <td className="num">{baht(l.amount)}</td>
-                        <td className="num">{baht(l.repaid)}</td>
-                        <td className="num">{baht(l.outstanding)}</td>
-                      </tr>
+                      <TableRow key={l.id}>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{be(l.entry_date)}</TableCell>
+                        <TableCell>{l.detail}</TableCell>
+                        <TableCell align="right">{baht(l.amount)}</TableCell>
+                        <TableCell align="right">{baht(l.repaid)}</TableCell>
+                        <TableCell align="right">{baht(l.outstanding)}</TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Paper>
           )}
           {periodPicker}
-          <div className="stats">
-            <article>
-              <span>เงินสดคงเหลือทั้งหมด</span>
-              <strong>{baht(cash)}</strong>
-            </article>
-            <article>
-              <span>เงินในบัญชีธนาคารทั้งหมด</span>
-              <strong>{baht(bank)}</strong>
-            </article>
-            <article>
-              <span>รวมรับ ({month ? thaiMonths[month - 1] : "ทั้งปี"})</span>
-              <strong>{baht(incomeTotal)}</strong>
-            </article>
-            <article>
-              <span>รวมจ่าย ({month ? thaiMonths[month - 1] : "ทั้งปี"})</span>
-              <strong>{baht(expenseTotal)}</strong>
-            </article>
-            <article>
-              <span>รายการรอเจ้าอาวาสตรวจ</span>
-              <strong>{pendingCheck}</strong>
-            </article>
-            <article>
-              <span>ถอนเงินที่ยังลงนามไม่ครบ 2 คน</span>
-              <strong>{pendingSign}</strong>
-            </article>
-          </div>
-          <div className="two-col">
-            {(["in", "out"] as const).map((dd) => (
-              <section className="panel" key={dd}>
-                <h3>{dd === "in" ? "รายรับแยกตามหมวดหมู่" : "รายจ่ายแยกตามหมวดหมู่"}</h3>
-                {byCategory(dd).map(([name, v]) => (
-                  <div className="bar-row" key={name}>
-                    <span>{name}</span>
-                    <strong>{baht(v)}</strong>
-                    <div>
-                      <i
-                        style={{
-                          width: `${(v / Math.max(1, dd === "in" ? incomeTotal : expenseTotal)) * 100}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-                {!byCategory(dd).length && <p>ยังไม่มีรายการ</p>}
-              </section>
+          <Grid container spacing={2}>
+            {[
+              ["เงินสดคงเหลือทั้งหมด", baht(cash)],
+              ["เงินในบัญชีธนาคารทั้งหมด", baht(bank)],
+              [`รวมรับ (${month ? thaiMonths[month - 1] : "ทั้งปี"})`, baht(incomeTotal)],
+              [`รวมจ่าย (${month ? thaiMonths[month - 1] : "ทั้งปี"})`, baht(expenseTotal)],
+              ["รายการรอเจ้าอาวาสตรวจ", String(pendingCheck)],
+              ["ถอนเงินที่ยังลงนามไม่ครบ 2 คน", String(pendingSign)],
+            ].map(([label, value]) => (
+              <Grid key={label} size={{ xs: 6, md: 4 }}>
+                <Card variant="outlined" sx={{ height: "100%" }}>
+                  <CardContent>
+                    <Typography variant="body2" color="text.secondary">
+                      {label}
+                    </Typography>
+                    <Typography variant="h5" component="strong" sx={{ display: "block", mt: 0.5, wordBreak: "break-word" }}>
+                      {value}
+                    </Typography>
+                  </CardContent>
+                </Card>
+              </Grid>
             ))}
-          </div>
-          <section className="panel">
-            <h3>สรุปรายเดือน พ.ศ. {year}</h3>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>เดือน</th>
-                    <th>รับ</th>
-                    <th>จ่าย</th>
-                    <th>คงเหลือสุทธิ</th>
-                    <th>แผนภูมิ</th>
-                  </tr>
-                </thead>
-                <tbody>
+          </Grid>
+          <Grid container spacing={2}>
+            {(["in", "out"] as const).map((dd) => (
+              <Grid key={dd} size={{ xs: 12, md: 6 }}>
+                <Paper variant="outlined" sx={{ p: 2, height: "100%" }} component="section">
+                  {sectionTitle(dd === "in" ? "รายรับแยกตามหมวดหมู่" : "รายจ่ายแยกตามหมวดหมู่")}
+                  <Stack spacing={1.5}>
+                    {byCategory(dd).map(([name, v]) => (
+                      <Box key={name}>
+                        <Stack direction="row" sx={{ gap: 1, justifyContent: "space-between" }}>
+                          <Typography variant="body2">{name}</Typography>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                            {baht(v)}
+                          </Typography>
+                        </Stack>
+                        <LinearProgress
+                          variant="determinate"
+                          color={dd === "in" ? "success" : "error"}
+                          value={(v / Math.max(1, dd === "in" ? incomeTotal : expenseTotal)) * 100}
+                          sx={{ height: 8, borderRadius: 4 }}
+                        />
+                      </Box>
+                    ))}
+                  </Stack>
+                  {!byCategory(dd).length && <Typography>ยังไม่มีรายการ</Typography>}
+                </Paper>
+              </Grid>
+            ))}
+          </Grid>
+          <Paper variant="outlined" sx={{ p: 2 }} component="section">
+            {sectionTitle(`สรุปรายเดือน พ.ศ. ${year}`)}
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>เดือน</TableCell>
+                    <TableCell align="right">รับ</TableCell>
+                    <TableCell align="right">จ่าย</TableCell>
+                    <TableCell align="right">คงเหลือสุทธิ</TableCell>
+                    <TableCell sx={{ minWidth: 120 }}>แผนภูมิ</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
                   {monthly.map(([m, a, b]) => (
-                    <tr key={m}>
-                      <td>{m}</td>
-                      <td>{baht(a)}</td>
-                      <td>{baht(b)}</td>
-                      <td>{baht(a - b)}</td>
-                      <td>
-                        <div className="twin">
-                          <i style={{ width: `${(a / maxMonth) * 100}%` }} />
-                          <i
-                            className="out"
-                            style={{ width: `${(b / maxMonth) * 100}%` }}
-                          />
-                        </div>
-                      </td>
-                    </tr>
+                    <TableRow key={m}>
+                      <TableCell>{m}</TableCell>
+                      <TableCell align="right">{baht(a)}</TableCell>
+                      <TableCell align="right">{baht(b)}</TableCell>
+                      <TableCell align="right">{baht(a - b)}</TableCell>
+                      <TableCell>
+                        <LinearProgress
+                          variant="determinate"
+                          color="success"
+                          value={(a / maxMonth) * 100}
+                          sx={{ height: 6, borderRadius: 3, mb: 0.5 }}
+                        />
+                        <LinearProgress
+                          variant="determinate"
+                          color="error"
+                          value={(b / maxMonth) * 100}
+                          sx={{ height: 6, borderRadius: 3 }}
+                        />
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
-            </div>
-            
-          </section>
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Paper>
         </>
       )}
       {tab === "รายการรับ-จ่าย" && (
@@ -474,324 +747,201 @@ export default function Finance({ user }: { user: any }) {
               }
             />
           )}
-          <section className="panel">
-            <h3>รายการทั้งหมด</h3>
-            {periodPicker}
-            <div className="filters">
-              <select
-                aria-label="บัญชี"
-                value={account}
-                onChange={(e) => setAccount(e.target.value)}
-              >
-                <option value="">ทุกบัญชี</option>
-                <option value="cash">เงินสดทั้งหมด</option>
-                <option value="bank">ธนาคารทั้งหมด</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="ประเภท"
-                value={dir}
-                onChange={(e) => setDir(e.target.value)}
-              >
-                <option value="">รับและจ่าย</option>
-                <option value="in">เฉพาะรายรับ</option>
-                <option value="out">เฉพาะรายจ่าย</option>
-              </select>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>วันที่</th>
-                    <th>เลขที่เอกสาร</th>
-                    <th>รายละเอียด</th>
-                    <th>หมวดหมู่</th>
-                    <th>บัญชี</th>
-                    <th>รับ</th>
-                    <th>จ่าย</th>
-                    <th>สถานะ</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((e) => (
-                    <React.Fragment key={e.id}>
-                      <tr className={e.edited ? "edited" : ""}>
-                        <td>{be(e.entry_date)}</td>
-                        <td>{e.receipt_no}</td>
-                        <td>
-                          {e.detail}
-                          {e.edited && (
-                            <small className="note">
-                              เจ้าอาวาสแก้ไขเมื่อ {e.last_edit_at && be(String(e.last_edit_at).slice(0, 10))}:{" "}
-                              {e.last_edit_note}
-                            </small>
-                          )}
-                          {e.verify_note && (
-                            <small className="note">หมายเหตุจากเจ้าอาวาส: {e.verify_note}</small>
-                          )}
-                          {e.files.map((f: any) => (
-                            <small key={f.id}>
-                              <a href={"/api/files/" + f.id} target="_blank" rel="noreferrer">
-                                ไฟล์แนบ: {f.name}
-                              </a>
-                              {admin(user) && (
-                                <button
-                                  className="danger"
-                                  onClick={() =>
-                                    void remove("/fin/files/" + f.id, "ลบไฟล์แนบนี้?", f.name, "ลบไฟล์แล้ว")
-                                  }
-                                >
-                                  ลบไฟล์
-                                </button>
-                              )}
-                            </small>
-                          ))}
-                        </td>
-                        <td>{e.category_name}</td>
-                        <td>{e.account_name}</td>
-                        <td className="num">
-                          {e.direction === "in" ? baht(Number(e.amount)) : ""}
-                        </td>
-                        <td className="num">
-                          {e.direction === "out" ? baht(Number(e.amount)) : ""}
-                        </td>
-                        <td>
-                          {e.status === "verified"
-                            ? "เจ้าอาวาสตรวจแล้ว"
-                            : "รอเจ้าอาวาสตรวจ"}
-                          <small>
-                            {e.treasurer_by
-                              ? "ไวยาวัจกรตรวจแล้ว (" + e.treasurer_name + ")"
-                              : "ไวยาวัจกรยังไม่ตรวจ"}
-                          </small>
-                          {e.needs_signatures && (
-                            <small>
-                              ลงนาม {e.sig_count}/2 คน
-                              {e.sig_count < 2 && ""}
-                            </small>
-                          )}
-                        </td>
-                        <td className="row-actions">
-                          {e.needs_signatures &&
-                            signer &&
-                            !e.signatures.some((s: any) => s.signer === signer) && (
-                              <button
-                                disabled={busy}
-                                onClick={() =>
-                                  void act(
-                                    () =>
-                                      store.api("/fin/entries/" + e.id + "/sign", {
-                                        method: "POST",
-                                      }),
-                                    "ลงนามแล้ว",
-                                  )
-                                }
-                              >
-                                ลงนาม
-                              </button>
-                            )}
-                          {write && (
-                            <button onClick={() => setAttachFor(e)}>แนบไฟล์</button>
-                          )}
-                          {abbot && (
-                            <>
-                              <button
-                                disabled={busy}
-                                onClick={async () => {
-                                  const n = await promptDialog(
-                                    e.status === "verified"
-                                      ? "เหตุผลที่ยกเลิกการตรวจ (ถ้ามี)"
-                                      : "หมายเหตุการตรวจ (ไม่ใส่ก็ได้) หลังตรวจเอกสารตัวจริงแล้ว",
-                                  );
-                                  if (n === null) return;
-                                  void act(
-                                    () =>
-                                      store.api("/fin/entries/" + e.id + "/verify", {
-                                        method: "POST",
-                                        body: JSON.stringify({
-                                          status:
-                                            e.status === "verified"
-                                              ? "pending"
-                                              : "verified",
-                                          note: n,
-                                        }),
-                                      }),
-                                    e.status === "verified"
-                                      ? "ยกเลิกการตรวจแล้ว"
-                                      : "บันทึกว่าตรวจแล้ว",
-                                  );
-                                }}
-                              >
-                                {e.status === "verified" ? "ยกเลิกการตรวจ" : "ตรวจแล้ว"}
-                              </button>
-                            </>
-                          )}
-                          {(abbot || (write && e.created_by === user.id)) && (
-                            <button onClick={() => setEdit(e)}>แก้ไข</button>
-                          )}
-                          {(user.signer === "treasurer" || admin(user)) && (
-                            <button
-                              disabled={busy}
-                              onClick={() =>
-                                void act(
-                                  () =>
-                                    store.api("/fin/entries/" + e.id + "/treasurer-check", {
-                                      method: "POST",
-                                      body: JSON.stringify({ checked: !e.treasurer_by }),
-                                    }),
-                                  e.treasurer_by ? "ยกเลิกการตรวจของไวยาวัจกรแล้ว" : "ไวยาวัจกรตรวจแล้ว",
-                                )
-                              }
-                            >
-                              {e.treasurer_by ? "ยกเลิกตรวจ (ไวยาวัจกร)" : "ไวยาวัจกรตรวจแล้ว"}
-                            </button>
-                          )}
-                          {e.receipt_kind === "voucher" && (
-                            <button
-                              onClick={() =>
-                                openPreview(
-                                  voucherHtml(user.temple_name, base, {
-                                    no: e.receipt_no,
-                                    date: e.entry_date,
-                                    detail: e.detail,
-                                    amount: Number(e.amount),
-                                    category: e.category_name,
-                                    direction: e.direction,
-                                  }, user.temple_profile || {}),
-                                  "ใบสำคัญ " + e.receipt_no,
-                                )
-                              }
-                            >
-                              พิมพ์ใบสำคัญ
-                            </button>
-                          )}
-                          {admin(user) && (
-                            <button
-                              className="danger"
-                              disabled={busy}
-                              onClick={() =>
-                                void remove(
-                                  "/fin/entries/" + e.id,
-                                  "ลบรายการนี้?",
-                                  `${e.detail} จำนวน ${baht(Number(e.amount))} บาท พร้อมไฟล์แนบและลายเซ็น (ประวัติการลบยังเก็บไว้)`,
-                                  "ลบรายการแล้ว",
-                                )
-                              }
-                            >
-                              ลบ
-                            </button>
-                          )}
-                          <button
-                            onClick={async () => {
-                              if (open === e.id) return setOpen("");
-                              try {
-                                setHistory(
-                                  await store.api("/fin/entries/" + e.id + "/history"),
-                                );
-                                setOpen(e.id);
-                              } catch (er: any) {
-                                setError(er.message);
-                              }
-                            }}
-                          >
-                            ประวัติ
-                          </button>
-                        </td>
-                      </tr>
-                      {open === e.id && (
-                        <tr>
-                          <td colSpan={9}>
-                            {history.map((h) => (
-                              <p key={h.id}>
-                                {be(String(h.created_at).slice(0, 10))} {h.name}:{" "}
-                                {{
-                                  create: "บันทึกรายการ",
-                                  edit: "แก้ไขรายการ",
-                                  verify: "ตรวจแล้ว",
-                                  unverify: "ยกเลิกการตรวจ",
-                                  sign: "ลงนาม",
-                                  attach: "แนบไฟล์",
-                                  detach: "ลบไฟล์แนบ",
-                                  treasurer_check: "ไวยาวัจกรตรวจแล้ว",
-                                  treasurer_uncheck: "ยกเลิกการตรวจของไวยาวัจกร",
-                                  delete: "ลบรายการ",
-                                }[h.action as string] || h.action}{" "}
-                                {h.note}
-                                {h.before_data && h.after_data && (
-                                  <small>
-                                    {" "}
-                                    (จำนวนเงินเดิม {baht(Number(h.before_data.amount))} เป็น{" "}
-                                    {baht(Number(h.after_data.amount))})
-                                  </small>
-                                )}
-                              </p>
-                            ))}
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
+          <Paper variant="outlined" sx={{ p: 2 }} component="section">
+            {sectionTitle("รายการทั้งหมด")}
+            <Stack spacing={2}>
+              {periodPicker}
+              <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 2 }}>
+                <TextField
+                  select
+                  size="small"
+                  label="บัญชี"
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
+                  slotProps={{ ...nativeSel, htmlInput: { "aria-label": "บัญชี" }, inputLabel: { shrink: true } }}
+                  sx={{ minWidth: 180 }}
+                >
+                  <option value="">ทุกบัญชี</option>
+                  <option value="cash">เงินสดทั้งหมด</option>
+                  <option value="bank">ธนาคารทั้งหมด</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
                   ))}
-                </tbody>
-              </table>
-              {!visible.length && <p className="empty">ไม่มีรายการในช่วงที่เลือก</p>}
-            </div>
-          </section>
+                </TextField>
+                <TextField
+                  select
+                  size="small"
+                  label="ประเภท"
+                  value={dir}
+                  onChange={(e) => setDir(e.target.value)}
+                  slotProps={{ ...nativeSel, htmlInput: { "aria-label": "ประเภท" }, inputLabel: { shrink: true } }}
+                  sx={{ minWidth: 180 }}
+                >
+                  <option value="">รับและจ่าย</option>
+                  <option value="in">เฉพาะรายรับ</option>
+                  <option value="out">เฉพาะรายจ่าย</option>
+                </TextField>
+              </Stack>
+              {mobile ? (
+                <Stack spacing={1.5}>
+                  {visible.map((e) => (
+                    <Card
+                      key={e.id}
+                      variant="outlined"
+                      sx={e.edited ? { borderColor: "warning.main" } : undefined}
+                    >
+                      <CardContent>
+                        <Stack direction="row" sx={{ gap: 1, justifyContent: "space-between" }}>
+                          <Typography variant="body2" color="text.secondary">
+                            {be(e.entry_date)} - {e.receipt_no}
+                          </Typography>
+                          <Typography
+                           
+                            color={e.direction === "in" ? "success.main" : "error.main"}
+                            sx={{ fontWeight: 700, whiteSpace: "nowrap" }}
+                          >
+                            {e.direction === "in" ? "+" : "-"}
+                            {baht(Number(e.amount))}
+                          </Typography>
+                        </Stack>
+                        <Typography sx={{ wordBreak: "break-word", my: 0.5 }}>{e.detail}</Typography>
+                        <Typography variant="body2" color="text.secondary" gutterBottom>
+                          {e.category_name} / {e.account_name}
+                        </Typography>
+                        {entryNotes(e)}
+                        <Box sx={{ mt: 1 }}>{statusChips(e)}</Box>
+                      </CardContent>
+                      <CardActions>
+                        <Button size="small" variant="outlined" onClick={() => setOpen(e.id)}>
+                          จัดการ
+                        </Button>
+                      </CardActions>
+                    </Card>
+                  ))}
+                  {!visible.length && (
+                    <Typography color="text.secondary" align="center">
+                      ไม่มีรายการในช่วงที่เลือก
+                    </Typography>
+                  )}
+                </Stack>
+              ) : (
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>วันที่</TableCell>
+                        <TableCell>เลขที่เอกสาร</TableCell>
+                        <TableCell>รายละเอียด</TableCell>
+                        <TableCell>หมวดหมู่</TableCell>
+                        <TableCell>บัญชี</TableCell>
+                        <TableCell align="right">รับ</TableCell>
+                        <TableCell align="right">จ่าย</TableCell>
+                        <TableCell>สถานะ</TableCell>
+                        <TableCell />
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {visible.map((e) => (
+                        <TableRow
+                          key={e.id}
+                          hover
+                          sx={e.edited ? { bgcolor: "warning.light", "& td": { bgcolor: "inherit" } } : undefined}
+                        >
+                          <TableCell sx={{ whiteSpace: "nowrap" }}>{be(e.entry_date)}</TableCell>
+                          <TableCell>{e.receipt_no}</TableCell>
+                          <TableCell sx={{ maxWidth: 320, wordBreak: "break-word" }}>
+                            {e.detail}
+                            {entryNotes(e)}
+                          </TableCell>
+                          <TableCell>{e.category_name}</TableCell>
+                          <TableCell>{e.account_name}</TableCell>
+                          <TableCell align="right">
+                            {e.direction === "in" ? baht(Number(e.amount)) : ""}
+                          </TableCell>
+                          <TableCell align="right">
+                            {e.direction === "out" ? baht(Number(e.amount)) : ""}
+                          </TableCell>
+                          <TableCell>{statusChips(e)}</TableCell>
+                          <TableCell align="right">
+                            <Button size="small" variant="outlined" onClick={() => setOpen(e.id)}>
+                              จัดการ
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  {!visible.length && (
+                    <Typography color="text.secondary" align="center" sx={{ py: 3 }}>
+                      ไม่มีรายการในช่วงที่เลือก
+                    </Typography>
+                  )}
+                </TableContainer>
+              )}
+            </Stack>
+          </Paper>
         </>
       )}
       {tab === "เงินคงเหลือและ Statement" && (
         <>
-          <section className="panel">
-            <h3>เงินคงเหลือตอนนี้</h3>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>บัญชี</th>
-                    <th>ประเภท</th>
-                    <th>เลขที่บัญชี</th>
-                    <th>คงเหลือ (บาท)</th>
-                  </tr>
-                </thead>
-                <tbody>
+          <Paper variant="outlined" sx={{ p: 2 }} component="section">
+            {sectionTitle("เงินคงเหลือตอนนี้")}
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>บัญชี</TableCell>
+                    <TableCell>ประเภท</TableCell>
+                    <TableCell>เลขที่บัญชี</TableCell>
+                    <TableCell align="right">คงเหลือ (บาท)</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
                   {accounts.map((a) => (
-                    <tr key={a.id}>
-                      <td>{a.name}</td>
-                      <td>{a.kind === "cash" ? "เงินสด" : "ธนาคาร " + a.bank_name}</td>
-                      <td>{a.account_no}</td>
-                      <td className="num">{baht(d.balances[a.id] || 0)}</td>
-                    </tr>
+                    <TableRow key={a.id}>
+                      <TableCell>{a.name}</TableCell>
+                      <TableCell>{a.kind === "cash" ? "เงินสด" : "ธนาคาร " + a.bank_name}</TableCell>
+                      <TableCell>{a.account_no}</TableCell>
+                      <TableCell align="right">{baht(d.balances[a.id] || 0)}</TableCell>
+                    </TableRow>
                   ))}
-                  <tr>
-                    <td colSpan={3}>รวมเงินสด</td>
-                    <td className="num">{baht(cash)}</td>
-                  </tr>
-                  <tr>
-                    <td colSpan={3}>รวมเงินในธนาคาร</td>
-                    <td className="num">{baht(bank)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-          <section className="panel">
-            <h3>Statement ธนาคารรายเดือน</h3>
-            
-            {write && (
-              <div className="form-actions">
-                <button className="primary" onClick={() => setStatementOpen(true)}>
+                  <TableRow>
+                    <TableCell colSpan={3} sx={{ fontWeight: 700 }}>
+                      รวมเงินสด
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                      {baht(cash)}
+                    </TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell colSpan={3} sx={{ fontWeight: 700 }}>
+                      รวมเงินในธนาคาร
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                      {baht(bank)}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Paper>
+          <Paper variant="outlined" sx={{ p: 2 }} component="section">
+            <Stack
+              direction="row" sx={{ gap: 1, mb: 1, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+              <Typography variant="h6" component="h3">
+                Statement ธนาคารรายเดือน
+              </Typography>
+              {write && (
+                <Button variant="contained" startIcon={<AddIcon />} onClick={() => setStatementOpen(true)}>
                   เพิ่ม Statement
-                </button>
-              </div>
-            )}
+                </Button>
+              )}
+            </Stack>
             {statementOpen && (
               <Modal title="เพิ่ม Statement ธนาคาร" onClose={() => setStatementOpen(false)}>
                 <form
-                  className="form-grid"
                   onSubmit={(ev) => {
                     ev.preventDefault();
                     const form = ev.currentTarget;
@@ -803,56 +953,65 @@ export default function Finance({ user }: { user: any }) {
                     }, "บันทึก Statement แล้ว").then((ok) => ok && setStatementOpen(false));
                   }}
                 >
-                  <label>
-                    บัญชีธนาคาร
-                    <select name="account_id" required>
-                      {accounts
-                        .filter((a) => a.kind === "bank")
-                        .map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <label>
-                    เดือน
-                    <input name="month" type="month" required />
-                  </label>
-                  <label>
-                    ยอดคงเหลือสิ้นเดือนตาม Statement
-                    <input name="closing_balance" type="number" step="0.01" />
-                  </label>
+                  <TextField
+                    select
+                    label="บัญชีธนาคาร"
+                    name="account_id"
+                    required
+                    defaultValue={accounts.find((a) => a.kind === "bank")?.id ?? ""}
+                    slotProps={nativeSel}
+                  >
+                    {accounts
+                      .filter((a) => a.kind === "bank")
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                  </TextField>
+                  <TextField
+                    label="เดือน"
+                    name="month"
+                    type="month"
+                    required
+                    slotProps={{ inputLabel: { shrink: true } }}
+                  />
+                  <TextField
+                    label="ยอดคงเหลือสิ้นเดือนตาม Statement"
+                    name="closing_balance"
+                    type="number"
+                    slotProps={{ htmlInput: { step: "0.01" } }}
+                  />
                   <FileDrop
                     name="file"
                     required
                     label="ลากไฟล์ Statement มาวางที่นี่"
                     accept="application/pdf,image/jpeg,image/png,image/webp"
                   />
-                  <div className="form-actions" style={{ gridColumn: "1 / -1" }}>
-                    <button type="button" onClick={() => setStatementOpen(false)}>
+                  <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+                    <Button type="button" variant="outlined" onClick={() => setStatementOpen(false)}>
                       ยกเลิก
-                    </button>
-                    <button className="primary" disabled={busy}>
+                    </Button>
+                    <Button type="submit" variant="contained" disabled={busy}>
                       บันทึก Statement
-                    </button>
-                  </div>
+                    </Button>
+                  </Stack>
                 </form>
               </Modal>
             )}
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>เดือน</th>
-                    <th>บัญชี</th>
-                    <th>ยอดตาม Statement</th>
-                    <th>ยอดในระบบ</th>
-                    <th>ผลเทียบ</th>
-                    <th>ไฟล์</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>เดือน</TableCell>
+                    <TableCell>บัญชี</TableCell>
+                    <TableCell align="right">ยอดตาม Statement</TableCell>
+                    <TableCell align="right">ยอดในระบบ</TableCell>
+                    <TableCell>ผลเทียบ</TableCell>
+                    <TableCell>ไฟล์</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
                   {d.statements.map((s: any) => {
                     const acc = accounts.find((a) => a.id === s.account_id);
                     const [y, m] = s.month.split("-").map(Number);
@@ -861,120 +1020,248 @@ export default function Finance({ user }: { user: any }) {
                       s.closing_balance !== null &&
                       Math.abs(Number(s.closing_balance) - mine) < 0.005;
                     return (
-                      <tr key={s.id}>
-                        <td>
+                      <TableRow key={s.id}>
+                        <TableCell>
                           {thaiMonths[m - 1]} {y + 543}
-                        </td>
-                        <td>{acc?.name}</td>
-                        <td className="num">
+                        </TableCell>
+                        <TableCell>{acc?.name}</TableCell>
+                        <TableCell align="right">
                           {s.closing_balance === null ? "-" : baht(Number(s.closing_balance))}
-                        </td>
-                        <td className="num">{baht(mine)}</td>
-                        <td>
-                          {s.closing_balance === null
-                            ? "ไม่ได้ใส่ยอด"
-                            : same
-                              ? "ตรงกัน"
-                              : "ไม่ตรงกัน ต้องตรวจสอบ"}
-                        </td>
-                        <td>
-                          <a href={"/api/files/" + s.file_id} target="_blank" rel="noreferrer">
-                            {s.file_name}
-                          </a>
-                          {admin(user) && (
-                            <button
-                              className="danger"
-                              onClick={() =>
-                                void remove("/fin/statements/" + s.id, "ลบ Statement นี้?", s.file_name, "ลบ Statement แล้ว")
-                              }
-                            >
-                              ลบ
-                            </button>
+                        </TableCell>
+                        <TableCell align="right">{baht(mine)}</TableCell>
+                        <TableCell>
+                          {s.closing_balance === null ? (
+                            <Chip size="small" label="ไม่ได้ใส่ยอด" />
+                          ) : same ? (
+                            <Chip size="small" color="success" label="ตรงกัน" />
+                          ) : (
+                            <Chip size="small" color="error" label="ไม่ตรงกัน ต้องตรวจสอบ" />
                           )}
-                        </td>
-                      </tr>
+                        </TableCell>
+                        <TableCell>
+                          <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+                            <Link href={"/api/files/" + s.file_id} target="_blank" rel="noreferrer">
+                              {s.file_name}
+                            </Link>
+                            {admin(user) && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="error"
+                                onClick={() =>
+                                  void remove("/fin/statements/" + s.id, "ลบ Statement นี้?", s.file_name, "ลบ Statement แล้ว")
+                                }
+                              >
+                                ลบ
+                              </Button>
+                            )}
+                          </Stack>
+                        </TableCell>
+                      </TableRow>
                     );
                   })}
-                </tbody>
-              </table>
-              {!d.statements.length && <p className="empty">ยังไม่มี Statement</p>}
-            </div>
-          </section>
+                </TableBody>
+              </Table>
+              {!d.statements.length && (
+                <Typography color="text.secondary" align="center" sx={{ py: 3 }}>
+                  ยังไม่มี Statement
+                </Typography>
+              )}
+            </TableContainer>
+          </Paper>
         </>
       )}
       {tab === "พิมพ์รายงาน" && (
-        <section className="panel">
-          <h3>พิมพ์รายงานส่งสำนักงานพระพุทธศาสนา</h3>
-          
-          {periodPicker}
-          <div className="form-actions">
-            <button
-              className="primary"
-              onClick={() =>
-                openPreview(
-                  incomeExpenseHtml(user.temple_name, base, yearSummary()),
-                  "สรุปบัญชีรายรับ - รายจ่าย",
-                )
-              }
-            >
-              ดูตัวอย่างและบันทึก PDF: สรุปรายรับ-รายจ่าย ปี {year}
-            </button>
-            <button
-              onClick={() =>
-                openPreview(
-                  balanceReportHtml(
-                    user.temple_name,
-                    base,
-                    year,
-                    month || 12,
-                    accounts.map((a) => ({
-                      name: a.name,
-                      kind: a.kind,
-                      account_no: a.account_no,
-                      balance: balanceAt(a, year, month || 12),
-                    })),
-                  ),
-                )
-              }
-            >
-              ดูตัวอย่างและบันทึก PDF: เงินคงเหลือสิ้นเดือน {thaiMonths[(month || 12) - 1]} {year}
-            </button>
-          </div>
-          
-        </section>
+        <Paper variant="outlined" sx={{ p: 2 }} component="section">
+          {sectionTitle("พิมพ์รายงานส่งสำนักงานพระพุทธศาสนา")}
+          <Stack spacing={2}>
+            {periodPicker}
+            <Stack direction={{ xs: "column", md: "row" }} sx={{ gap: 1.5 }}>
+              <Button
+                variant="contained"
+                startIcon={<PrintIcon />}
+                onClick={() =>
+                  openPreview(
+                    incomeExpenseHtml(user.temple_name, base, yearSummary()),
+                    "สรุปบัญชีรายรับ - รายจ่าย",
+                  )
+                }
+              >
+                ดูตัวอย่างและบันทึก PDF: สรุปรายรับ-รายจ่าย ปี {year}
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<PrintIcon />}
+                onClick={() =>
+                  openPreview(
+                    balanceReportHtml(
+                      user.temple_name,
+                      base,
+                      year,
+                      month || 12,
+                      accounts.map((a) => ({
+                        name: a.name,
+                        kind: a.kind,
+                        account_no: a.account_no,
+                        balance: balanceAt(a, year, month || 12),
+                      })),
+                    ),
+                  )
+                }
+              >
+                ดูตัวอย่างและบันทึก PDF: เงินคงเหลือสิ้นเดือน {thaiMonths[(month || 12) - 1]} {year}
+              </Button>
+            </Stack>
+          </Stack>
+        </Paper>
       )}
       {tab === "ตั้งค่าบัญชี" && admin(user) && (
         <Setup d={d} act={act} busy={busy} remove={remove} />
       )}
       {attachFor && (
-        <div className="overlay" onClick={() => setAttachFor(null)}>
-          <section className="modal narrow" onClick={(e) => e.stopPropagation()}>
-            <h2>แนบไฟล์หลักฐาน: {attachFor.detail}</h2>
-            <FileDrop
-              instant
-              accept="application/pdf,image/jpeg,image/png,image/webp"
-              label="ลากไฟล์หลักฐานมาวางที่นี่"
-              onFiles={(l) => {
-                const f = new FormData();
-                f.append("file", l[0]);
-                const id = attachFor.id;
-                setAttachFor(null);
-                void act(
-                  () =>
-                    store.api("/fin/entries/" + id + "/files", {
-                      method: "POST",
-                      body: f,
-                    }),
-                  "แนบไฟล์แล้ว",
-                );
-              }}
-            />
-            <div className="form-actions">
-              <button onClick={() => setAttachFor(null)}>ยกเลิก</button>
-            </div>
-          </section>
-        </div>
+        <Modal narrow title={"แนบไฟล์หลักฐาน: " + attachFor.detail} onClose={() => setAttachFor(null)}>
+          <FileDrop
+            instant
+            accept="application/pdf,image/jpeg,image/png,image/webp"
+            label="ลากไฟล์หลักฐานมาวางที่นี่"
+            onFiles={(l) => {
+              const f = new FormData();
+              f.append("file", l[0]);
+              const id = attachFor.id;
+              setAttachFor(null);
+              void act(
+                () =>
+                  store.api("/fin/entries/" + id + "/files", {
+                    method: "POST",
+                    body: f,
+                  }),
+                "แนบไฟล์แล้ว",
+              );
+            }}
+          />
+          <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+            <Button variant="outlined" onClick={() => setAttachFor(null)}>
+              ยกเลิก
+            </Button>
+          </Stack>
+        </Modal>
       )}
+      <Drawer
+        anchor="right"
+        open={!!panelEntry}
+        onClose={() => setOpen("")}
+        slotProps={{ paper: { sx: { width: { xs: "100%", sm: 420 }, p: 2 } } }}
+      >
+        {panelEntry && (
+          <Stack spacing={2}>
+            <Stack direction="row" sx={{ gap: 1, alignItems: "flex-start", justifyContent: "space-between" }}>
+              <Typography variant="h6" component="h2" sx={{ wordBreak: "break-word" }}>
+                {panelEntry.detail}
+              </Typography>
+              <IconButton aria-label="ปิด" onClick={() => setOpen("")}>
+                <CloseIcon />
+              </IconButton>
+            </Stack>
+            <Box>
+              <Typography>
+                {be(panelEntry.entry_date)} - เลขที่ {panelEntry.receipt_no} -{" "}
+                {panelEntry.direction === "in" ? "รับ" : "จ่าย"} {baht(Number(panelEntry.amount))} บาท
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {panelEntry.treasurer_by
+                  ? "ไวยาวัจกรตรวจแล้ว (" + panelEntry.treasurer_name + ")"
+                  : "ไวยาวัจกรยังไม่ตรวจ"}
+                {" - "}
+                {panelEntry.status === "verified" ? "เจ้าอาวาสตรวจแล้ว" : "รอเจ้าอาวาสตรวจ"}
+                {panelEntry.needs_signatures && " - ลงนาม " + panelEntry.sig_count + "/2 คน"}
+              </Typography>
+            </Box>
+            <Divider />
+            <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+              การดำเนินการ
+            </Typography>
+            <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
+              {entryActions(panelEntry)}
+            </Stack>
+            {panelEntry.files.length > 0 && (
+              <>
+                <Divider />
+                <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+                  ไฟล์แนบ
+                </Typography>
+                <List disablePadding>
+                  {panelEntry.files.map((f: any) => (
+                    <ListItem
+                      key={f.id}
+                      disableGutters
+                      divider
+                      sx={{ flexWrap: "wrap", gap: 1, justifyContent: "space-between" }}
+                    >
+                      <Link
+                        href={"/api/files/" + f.id}
+                        target="_blank"
+                        rel="noreferrer"
+                        sx={{ wordBreak: "break-word", flex: "1 1 160px" }}
+                      >
+                        {f.name}
+                      </Link>
+                      {admin(user) && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          onClick={() =>
+                            void remove("/fin/files/" + f.id, "ลบไฟล์แนบนี้?", f.name, "ลบไฟล์แล้ว")
+                          }
+                        >
+                          ลบไฟล์
+                        </Button>
+                      )}
+                    </ListItem>
+                  ))}
+                </List>
+              </>
+            )}
+            <Divider />
+            <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+              ประวัติ
+            </Typography>
+            <List disablePadding>
+              {history.map((h) => (
+                <ListItem key={h.id} disableGutters divider>
+                  <ListItemText
+                    primary={
+                      <>
+                        {({
+                          create: "บันทึกรายการ",
+                          edit: "แก้ไขรายการ",
+                          verify: "ตรวจแล้ว",
+                          unverify: "ยกเลิกการตรวจ",
+                          sign: "ลงนาม",
+                          attach: "แนบไฟล์",
+                          detach: "ลบไฟล์แนบ",
+                          treasurer_check: "ไวยาวัจกรตรวจแล้ว",
+                          treasurer_uncheck: "ยกเลิกการตรวจของไวยาวัจกร",
+                          delete: "ลบรายการ",
+                        } as Record<string, string>)[h.action as string] || h.action}{" "}
+                        {h.note}
+                        {h.before_data && h.after_data && (
+                          <>
+                            {" "}
+                            (จำนวนเงินเดิม {baht(Number(h.before_data.amount))} เป็น{" "}
+                            {baht(Number(h.after_data.amount))})
+                          </>
+                        )}
+                      </>
+                    }
+                    secondary={be(String(h.created_at).slice(0, 10)) + " " + h.name}
+                  />
+                </ListItem>
+              ))}
+            </List>
+          </Stack>
+        )}
+      </Drawer>
       {edit && (
         <EditDialog
           entry={edit}
@@ -994,10 +1281,10 @@ export default function Finance({ user }: { user: any }) {
           }
         />
       )}
-      
-    </>
+    </Stack>
   );
 }
+const nativeSel = { select: { native: true } } as const;
 function EntryFields({
   init,
   loans = [],
@@ -1036,7 +1323,6 @@ function EntryFields({
   );
   return (
     <form
-      className="form-grid"
       onSubmit={(ev) => {
         ev.preventDefault();
         onSubmit(
@@ -1051,135 +1337,132 @@ function EntryFields({
         );
       }}
     >
-      <fieldset>
-        <legend>ประเภทรายการ</legend>
-        {["in", "out"].map((v) => (
-          <label className="check" key={v}>
-            <input
-              type="radio"
-              name="direction"
-              checked={e.direction === v}
-              onChange={() => setE({ ...e, direction: v, category_id: "" })}
+      <FormControl component="fieldset">
+        <FormLabel component="legend">ประเภทรายการ</FormLabel>
+        <RadioGroup
+          row
+          name="direction"
+          value={e.direction}
+          onChange={(x) => setE({ ...e, direction: x.target.value, category_id: "" })}
+        >
+          {["in", "out"].map((v) => (
+            <FormControlLabel
+              key={v}
+              value={v}
+              control={<Radio />}
+              label={v === "in" ? "รายรับ" : "รายจ่าย"}
             />
-            {v === "in" ? "รายรับ" : "รายจ่าย"}
-          </label>
-        ))}
-      </fieldset>
-      <label>
-        วันที่
-        <input
-          type="date"
-          required
-          disabled={!dateEditable}
-          value={e.entry_date}
-          onChange={(x) => set("entry_date", x.target.value)}
-        />
-      </label>
-      <label>
-        บัญชี
-        <select
-          required
-          value={e.account_id}
-          onChange={(x) => set("account_id", x.target.value)}
-        >
-          <option value="">เลือกบัญชี</option>
-          {accounts
-            .filter((a: any) => a.active)
-            .map((a: any) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      <label>
-        หมวดหมู่
-        <select
-          required
-          value={e.category_id}
-          onChange={(x) => set("category_id", x.target.value)}
-        >
-          <option value="">เลือกหมวดหมู่</option>
-          {cats
-            .filter((c: any) => c.direction === e.direction && c.active)
-            .map((c: any) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      {repay && (
-        <label>
-          ชำระคืนเงินยืมรายการ
-          <select
-            required
-            value={e.loan_entry_id || ""}
-            onChange={(x) => set("loan_entry_id", x.target.value || null)}
-          >
-            <option value="">เลือกรายการเงินยืม</option>
-            {openLoans.map((l: any) => (
-              <option key={l.id} value={l.id}>
-                {be(l.entry_date)} {l.detail} (ค้าง {baht(l.outstanding)})
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label>
-        รายละเอียด
-        <input
-          required
-          maxLength={1000}
-          value={e.detail}
-          onChange={(x) => set("detail", x.target.value)}
-        />
-      </label>
-      <label>
-        จำนวนเงิน (บาท)
-        <input
-          type="number"
-          required
-          min="0.01"
-          step="0.01"
-          value={e.amount}
-          onChange={(x) => set("amount", x.target.value)}
-        />
-      </label>
-      <label>
-        เอกสาร
-        <select
-          value={e.receipt_kind}
-          onChange={(x) => set("receipt_kind", x.target.value)}
-        >
-          {Object.entries(kinds).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
+          ))}
+        </RadioGroup>
+      </FormControl>
+      <TextField
+        label="วันที่"
+        type="date"
+        required
+        disabled={!dateEditable}
+        value={e.entry_date}
+        onChange={(x) => set("entry_date", x.target.value)}
+        slotProps={{ inputLabel: { shrink: true } }}
+      />
+      <TextField
+        select
+        label="บัญชี"
+        required
+        value={e.account_id}
+        onChange={(x) => set("account_id", x.target.value)}
+        slotProps={nativeSel}
+      >
+        <option value="">เลือกบัญชี</option>
+        {accounts
+          .filter((a: any) => a.active)
+          .map((a: any) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
             </option>
           ))}
-        </select>
-      </label>
+      </TextField>
+      <TextField
+        select
+        label="หมวดหมู่"
+        required
+        value={e.category_id}
+        onChange={(x) => set("category_id", x.target.value)}
+        slotProps={nativeSel}
+      >
+        <option value="">เลือกหมวดหมู่</option>
+        {cats
+          .filter((c: any) => c.direction === e.direction && c.active)
+          .map((c: any) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+      </TextField>
+      {repay && (
+        <TextField
+          select
+          label="ชำระคืนเงินยืมรายการ"
+          required
+          value={e.loan_entry_id || ""}
+          onChange={(x) => set("loan_entry_id", x.target.value || null)}
+          slotProps={nativeSel}
+        >
+          <option value="">เลือกรายการเงินยืม</option>
+          {openLoans.map((l: any) => (
+            <option key={l.id} value={l.id}>
+              {be(l.entry_date)} {l.detail} (ค้าง {baht(l.outstanding)})
+            </option>
+          ))}
+        </TextField>
+      )}
+      <TextField
+        label="รายละเอียด"
+        required
+        value={e.detail}
+        onChange={(x) => set("detail", x.target.value)}
+        slotProps={{ htmlInput: { maxLength: 1000 } }}
+      />
+      <TextField
+        label="จำนวนเงิน (บาท)"
+        type="number"
+        required
+        value={e.amount}
+        onChange={(x) => set("amount", x.target.value)}
+        slotProps={{ htmlInput: { min: "0.01", step: "0.01" } }}
+      />
+      <TextField
+        select
+        label="เอกสาร"
+        value={e.receipt_kind}
+        onChange={(x) => set("receipt_kind", x.target.value)}
+        slotProps={nativeSel}
+      >
+        {Object.entries(kinds).map(([k, v]) => (
+          <option key={k} value={k}>
+            {v}
+          </option>
+        ))}
+      </TextField>
       {e.receipt_kind !== "voucher" && (
-        <label>
-          เลขที่เอกสาร
-          <input
-            required
-            value={e.receipt_no}
-            onChange={(x) => set("receipt_no", x.target.value)}
-          />
-        </label>
+        <TextField
+          label="เลขที่เอกสาร"
+          required
+          value={e.receipt_no}
+          onChange={(x) => set("receipt_no", x.target.value)}
+        />
       )}
       {forced ? (
-        <label className="check"><input type="checkbox" checked disabled />ต้องลงนาม 2 ใน 3 คน</label>
+        <FormControlLabel control={<Checkbox checked disabled />} label="ต้องลงนาม 2 ใน 3 คน" />
       ) : (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={e.needs_signatures}
-            onChange={(x) => set("needs_signatures", x.target.checked)}
-          />
-          รายการนี้ต้องมีลายเซ็น 2 ใน 3 คน
-        </label>
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={e.needs_signatures}
+              onChange={(x) => set("needs_signatures", x.target.checked)}
+            />
+          }
+          label="รายการนี้ต้องมีลายเซ็น 2 ใน 3 คน"
+        />
       )}
       {withFile && (
         <FileDrop
@@ -1189,16 +1472,18 @@ function EntryFields({
         />
       )}
       {withNote && (
-        <label>
-          หมายเหตุการแก้ไข (แก้แล้วต้องตรวจสอบใหม่ทั้งหมด)
-          <input required value={note} onChange={(x) => setNote(x.target.value)} />
-        </label>
+        <TextField
+          label="หมายเหตุการแก้ไข (แก้แล้วต้องตรวจสอบใหม่ทั้งหมด)"
+          required
+          value={note}
+          onChange={(x) => setNote(x.target.value)}
+        />
       )}
-      <div className="form-actions">
-        <button className="primary" disabled={busy}>
+      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+        <Button type="submit" variant="contained" disabled={busy}>
           {submitLabel}
-        </button>
-      </div>
+        </Button>
+      </Stack>
     </form>
   );
 }
@@ -1206,11 +1491,11 @@ function EntryForm({ accounts, cats, loans, busy, onSave }: any) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="form-actions">
-        <button className="primary" onClick={() => setOpen(true)}>
+      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)}>
           บันทึกรายการใหม่
-        </button>
-      </div>
+        </Button>
+      </Stack>
       {open && (
         <Modal title="บันทึกรายการใหม่" onClose={() => setOpen(false)}>
           <EntryFields
@@ -1231,33 +1516,32 @@ function EntryForm({ accounts, cats, loans, busy, onSave }: any) {
 }
 function EditDialog({ entry, loans, accounts, cats, dateEditable, onClose, onSave }: any) {
   return (
-    <div className="overlay">
-      <section className="modal">
-        <h2>แก้ไขรายการ</h2>
-        <EntryFields
-          init={{
-            direction: entry.direction,
-            entry_date: entry.entry_date,
-            account_id: entry.account_id,
-            category_id: entry.category_id,
-            detail: entry.detail,
-            amount: String(Number(entry.amount)),
-            receipt_kind: entry.receipt_kind,
-            receipt_no: entry.receipt_no,
-            needs_signatures: entry.needs_signatures,
-            loan_entry_id: entry.loan_entry_id || null,
-          }}
-          loans={loans}
-          accounts={accounts}
-          cats={cats}
-          withNote
-          dateEditable={dateEditable}
-          submitLabel="บันทึกการแก้ไข"
-          onSubmit={(body: any) => onSave(body)}
-        />
-        <button onClick={onClose}>ยกเลิก</button>
-      </section>
-    </div>
+    <Modal title="แก้ไขรายการ" onClose={onClose}>
+      <EntryFields
+        init={{
+          direction: entry.direction,
+          entry_date: entry.entry_date,
+          account_id: entry.account_id,
+          category_id: entry.category_id,
+          detail: entry.detail,
+          amount: String(Number(entry.amount)),
+          receipt_kind: entry.receipt_kind,
+          receipt_no: entry.receipt_no,
+          needs_signatures: entry.needs_signatures,
+          loan_entry_id: entry.loan_entry_id || null,
+        }}
+        loans={loans}
+        accounts={accounts}
+        cats={cats}
+        withNote
+        dateEditable={dateEditable}
+        submitLabel="บันทึกการแก้ไข"
+        onSubmit={(body: any) => onSave(body)}
+      />
+      <Button variant="outlined" onClick={onClose}>
+        ยกเลิก
+      </Button>
+    </Modal>
   );
 }
 function Setup({ d, act, busy, remove }: any) {
@@ -1285,58 +1569,69 @@ function Setup({ d, act, busy, remove }: any) {
     ).then((ok: boolean) => ok && setAcct(null));
   };
   return (
-    <>
-      <section className="panel">
-        <div className="section-heading">
-          <h3>บัญชีเงินสดและบัญชีธนาคาร</h3>
-          <button className="primary" onClick={() => setAcct("new")}>
+    <Stack spacing={2}>
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Stack
+          direction="row" sx={{ gap: 1, mb: 1, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+          <Typography variant="h6" component="h3">
+            บัญชีเงินสดและบัญชีธนาคาร
+          </Typography>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAcct("new")}>
             เพิ่มบัญชีธนาคาร
-          </button>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ชื่อบัญชี</th>
-                <th>ธนาคาร</th>
-                <th>เลขที่บัญชี</th>
-                <th>ยอดยกมา</th>
-                <th>สถานะ</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
+          </Button>
+        </Stack>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>ชื่อบัญชี</TableCell>
+                <TableCell>ธนาคาร</TableCell>
+                <TableCell>เลขที่บัญชี</TableCell>
+                <TableCell align="right">ยอดยกมา</TableCell>
+                <TableCell>สถานะ</TableCell>
+                <TableCell />
+              </TableRow>
+            </TableHead>
+            <TableBody>
               {d.accounts.map((a: any) => (
-                <tr key={a.id}>
-                  <td>{a.name}</td>
-                  <td>{a.bank_name || (a.kind === "cash" ? "เงินสด" : "")}</td>
-                  <td>{a.account_no}</td>
-                  <td className="num">{baht(Number(a.opening_balance))}</td>
-                  <td>
-                    <span className={"badge " + (a.active ? "active" : "")}>
-                      {a.active ? "ใช้งาน" : "ปิดใช้งาน"}
-                    </span>
-                  </td>
-                  <td className="row-actions">
-                    <button onClick={() => setAcct(a)}>แก้ไข</button>
-                    {a.kind === "bank" && (
-                      <button
-                        className="danger"
-                        disabled={busy}
-                        onClick={() =>
-                          void remove("/fin/accounts/" + a.id, "ลบบัญชีนี้?", a.name, "ลบบัญชีแล้ว")
-                        }
-                      >
-                        ลบ
-                      </button>
-                    )}
-                  </td>
-                </tr>
+                <TableRow key={a.id}>
+                  <TableCell>{a.name}</TableCell>
+                  <TableCell>{a.bank_name || (a.kind === "cash" ? "เงินสด" : "")}</TableCell>
+                  <TableCell>{a.account_no}</TableCell>
+                  <TableCell align="right">{baht(Number(a.opening_balance))}</TableCell>
+                  <TableCell>
+                    <Chip
+                      size="small"
+                      color={a.active ? "success" : "default"}
+                      label={a.active ? "ใช้งาน" : "ปิดใช้งาน"}
+                    />
+                  </TableCell>
+                  <TableCell align="right">
+                    <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+                      <Button size="small" variant="outlined" onClick={() => setAcct(a)}>
+                        แก้ไข
+                      </Button>
+                      {a.kind === "bank" && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          disabled={busy}
+                          onClick={() =>
+                            void remove("/fin/accounts/" + a.id, "ลบบัญชีนี้?", a.name, "ลบบัญชีแล้ว")
+                          }
+                        >
+                          ลบ
+                        </Button>
+                      )}
+                    </Stack>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Paper>
       {acct && (
         <Modal
           narrow
@@ -1344,98 +1639,111 @@ function Setup({ d, act, busy, remove }: any) {
           onClose={() => setAcct(null)}
         >
           <form onSubmit={saveAccount}>
-            <label>
-              ชื่อบัญชี
-              <input
-                name="name"
-                defaultValue={acct === "new" ? "" : acct.name}
-                placeholder="เช่น บัญชีทำบุญ"
-                required
-                autoFocus
-              />
-            </label>
-            <label>
-              ธนาคาร
-              <input name="bank_name" defaultValue={acct === "new" ? "" : acct.bank_name} />
-            </label>
-            <label>
-              เลขที่บัญชี
-              <input name="account_no" defaultValue={acct === "new" ? "" : acct.account_no} />
-            </label>
-            <label>
-              ยอดยกมา (บาท)
-              <input
-                name="opening_balance"
-                type="number"
-                step="0.01"
-                defaultValue={acct === "new" ? "" : Number(acct.opening_balance)}
-                placeholder="0"
-              />
-            </label>
+            <TextField
+              label="ชื่อบัญชี"
+              name="name"
+              defaultValue={acct === "new" ? "" : acct.name}
+              placeholder="เช่น บัญชีทำบุญ"
+              required
+              autoFocus
+            />
+            <TextField
+              label="ธนาคาร"
+              name="bank_name"
+              defaultValue={acct === "new" ? "" : acct.bank_name}
+            />
+            <TextField
+              label="เลขที่บัญชี"
+              name="account_no"
+              defaultValue={acct === "new" ? "" : acct.account_no}
+            />
+            <TextField
+              label="ยอดยกมา (บาท)"
+              name="opening_balance"
+              type="number"
+              defaultValue={acct === "new" ? "" : Number(acct.opening_balance)}
+              placeholder="0"
+              slotProps={{ htmlInput: { step: "0.01" }, inputLabel: { shrink: true } }}
+            />
             {acct !== "new" && (
-              <label className="check">
-                <input name="active" type="checkbox" defaultChecked={acct.active} />
-                ใช้งาน
-              </label>
+              <FormControlLabel
+                control={<Checkbox name="active" defaultChecked={acct.active} />}
+                label="ใช้งาน"
+              />
             )}
-            <div className="form-actions">
-              <button type="button" onClick={() => setAcct(null)}>
+            <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+              <Button type="button" variant="outlined" onClick={() => setAcct(null)}>
                 ยกเลิก
-              </button>
-              <button className="primary" disabled={busy}>
+              </Button>
+              <Button type="submit" variant="contained" disabled={busy}>
                 บันทึก
-              </button>
-            </div>
+              </Button>
+            </Stack>
           </form>
         </Modal>
       )}
-      <section className="panel">
-        <div className="section-heading">
-          <h3>หมวดหมู่รายรับและรายจ่าย</h3>
-          <button className="primary" onClick={() => setCatOpen(true)}>
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Stack
+          direction="row" sx={{ gap: 1, mb: 1, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+          <Typography variant="h6" component="h3">
+            หมวดหมู่รายรับและรายจ่าย
+          </Typography>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCatOpen(true)}>
             เพิ่มหมวดหมู่
-          </button>
-        </div>
-        {d.categories.map((c: any) => (
-          <div className="location-row" key={c.id}>
-            <span>
-              {c.name}
-              <small>{c.direction === "in" ? "รายรับ" : "รายจ่าย"}</small>
-            </span>
-            <span className="row-actions">
-            <button
-              disabled={busy}
-              onClick={() =>
-                void act(
-                  () =>
-                    store.api("/fin/categories", {
-                      method: "POST",
-                      body: JSON.stringify({
-                        id: c.id,
-                        direction: c.direction,
-                        name: c.name,
-                        active: !c.active,
-                      }),
-                    }),
-                  "บันทึกแล้ว",
-                )
-              }
+          </Button>
+        </Stack>
+        <List disablePadding>
+          {d.categories.map((c: any) => (
+            <ListItem
+              key={c.id}
+              divider
+              disableGutters
+              sx={{ flexWrap: "wrap", gap: 1, justifyContent: "space-between" }}
             >
-              {c.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
-            </button>
-            <button
-              className="danger"
-              disabled={busy}
-              onClick={() =>
-                void remove("/fin/categories/" + c.id, "ลบหมวดหมู่นี้?", c.name, "ลบหมวดหมู่แล้ว")
-              }
-            >
-              ลบ
-            </button>
-            </span>
-          </div>
-        ))}
-      </section>
+              <ListItemText
+                sx={{ flex: "1 1 160px" }}
+                primary={c.name}
+                secondary={c.direction === "in" ? "รายรับ" : "รายจ่าย"}
+              />
+              <Stack direction="row" spacing={1}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(
+                      () =>
+                        store.api("/fin/categories", {
+                          method: "POST",
+                          body: JSON.stringify({
+                            id: c.id,
+                            direction: c.direction,
+                            name: c.name,
+                            active: !c.active,
+                          }),
+                        }),
+                      "บันทึกแล้ว",
+                    )
+                  }
+                >
+                  {c.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  disabled={busy}
+                  onClick={() =>
+                    void remove("/fin/categories/" + c.id, "ลบหมวดหมู่นี้?", c.name, "ลบหมวดหมู่แล้ว")
+                  }
+                >
+                  ลบ
+                </Button>
+              </Stack>
+            </ListItem>
+          ))}
+        </List>
+      </Paper>
       {catOpen && (
         <Modal narrow title="เพิ่มหมวดหมู่" onClose={() => setCatOpen(false)}>
           <form
@@ -1455,28 +1763,22 @@ function Setup({ d, act, busy, remove }: any) {
               ).then((ok: boolean) => ok && setCatOpen(false));
             }}
           >
-            <label>
-              ประเภท
-              <select name="direction">
-                <option value="in">รายรับ</option>
-                <option value="out">รายจ่าย</option>
-              </select>
-            </label>
-            <label>
-              ชื่อหมวดหมู่
-              <input name="name" required autoFocus />
-            </label>
-            <div className="form-actions">
-              <button type="button" onClick={() => setCatOpen(false)}>
+            <TextField select label="ประเภท" name="direction" defaultValue="in" slotProps={nativeSel}>
+              <option value="in">รายรับ</option>
+              <option value="out">รายจ่าย</option>
+            </TextField>
+            <TextField label="ชื่อหมวดหมู่" name="name" required autoFocus />
+            <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+              <Button type="button" variant="outlined" onClick={() => setCatOpen(false)}>
                 ยกเลิก
-              </button>
-              <button className="primary" disabled={busy}>
+              </Button>
+              <Button type="submit" variant="contained" disabled={busy}>
                 เพิ่มหมวดหมู่
-              </button>
-            </div>
+              </Button>
+            </Stack>
           </form>
         </Modal>
       )}
-    </>
+    </Stack>
   );
 }

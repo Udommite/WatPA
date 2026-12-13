@@ -134,6 +134,67 @@ app.put("/api/temple", async (req, res) => {
   ]);
   res.json({ temple_name: name, temple_profile: profile });
 });
+// Audit log: every create / edit / cancel / delete in the assets and finance systems.
+// Only the abbot and admins may read it.
+const auditSql = `
+  SELECT * FROM (
+    SELECT a.id::text id,a.created_at,a.user_id,u.name user_name,a.action,'assets' area,
+      COALESCE(r.kind,'asset') kind,a.entity_id::text entity_id,
+      COALESCE(a.after_data->>'name',a.before_data->>'name',a.before_data->>'kind','') subject,
+      ''::text note,a.before_data,a.after_data
+    FROM asset_audit_logs a JOIN users u ON u.id=a.user_id LEFT JOIN records r ON r.id=a.entity_id
+    WHERE a.temple_id=$1
+    UNION ALL
+    SELECT h.id::text,h.created_at,h.user_id,u.name,h.action,'finance','fin_entry',h.entry_id::text,
+      COALESCE(e.detail,h.after_data->>'detail',h.before_data->>'detail',''),h.note,h.before_data,h.after_data
+    FROM fin_history h JOIN users u ON u.id=h.user_id LEFT JOIN fin_entries e ON e.id=h.entry_id
+    WHERE h.temple_id=$1
+  ) x`;
+app.get("/api/audit", async (req, res) => {
+  const u = res.locals.user;
+  if (!isAbbot(u)) return res.sendStatus(403);
+  const f = z
+    .object({
+      user: z.string().uuid().optional(),
+      action: z.string().max(40).optional(),
+      area: z.enum(["assets", "finance"]).optional(),
+      q: z.string().max(100).optional(),
+      before: z.string().max(40).optional(),
+    })
+    .parse(req.query);
+  const limit = 50;
+  const out = await transaction(u.temple_id, async (q) => {
+    const rows = (
+      await q.query(
+        auditSql +
+          ` WHERE ($2::uuid IS NULL OR user_id=$2) AND ($3::text IS NULL OR action=$3)
+            AND ($4::text IS NULL OR area=$4)
+            AND ($5::text IS NULL OR subject ILIKE '%'||$5||'%' OR note ILIKE '%'||$5||'%' OR user_name ILIKE '%'||$5||'%')
+            AND ($6::timestamptz IS NULL OR created_at<$6)
+          ORDER BY created_at DESC LIMIT ${limit + 1}`,
+        [u.temple_id, f.user ?? null, f.action ?? null, f.area ?? null, f.q || null, f.before ?? null],
+      )
+    ).rows;
+    const filters = f.before
+      ? null
+      : {
+          users: (
+            await q.query(
+              "SELECT DISTINCT user_id id,user_name name FROM (" + auditSql + " WHERE true) y ORDER BY name",
+              [u.temple_id],
+            )
+          ).rows,
+          actions: (
+            await q.query(
+              "SELECT DISTINCT action FROM (" + auditSql + " WHERE true) y ORDER BY action",
+              [u.temple_id],
+            )
+          ).rows.map((r: any) => r.action),
+        };
+    return { rows: rows.slice(0, limit), more: rows.length > limit, filters };
+  });
+  res.json(out);
+});
 app.post("/api/logout", async (req, res) => {
   await db.query("DELETE FROM sessions WHERE token_hash=$1", [
     hash(req.cookies.wat_session),

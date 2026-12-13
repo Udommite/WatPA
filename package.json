@@ -13,7 +13,11 @@
         "format": "prettier --write src server shared tests vite.config.ts"
     },
     "dependencies": {
+        "@emotion/react": "^11.14.0",
+        "@emotion/styled": "^11.14.1",
         "@fontsource/noto-sans-thai": "^5.2.0",
+        "@mui/icons-material": "^9.6.0",
+        "@mui/material": "^9.6.0",
         "@vitejs/plugin-react": "^4.3.4",
         "bcryptjs": "^3.0.2",
         "cookie-parser": "^1.4.7",
@@ -33,7 +37,6 @@
         "react-dom": "^19.0.0",
         "recharts": "^3.11.3",
         "sharp": "^0.35.5",
-        "sweetalert2": "^11.26.26",
         "zod": "^4.6.7"
     },
     "devDependencies": {

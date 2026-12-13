@@ -1,6 +1,7 @@
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { Dialog, DialogContent, DialogTitle, useMediaQuery, useTheme } from "@mui/material";
 
-// Shared dialog for every add / edit action in the app.
+// Shared dialog for every add / edit action; full screen on phones.
 export default function Modal({
   title,
   onClose,
@@ -12,22 +13,11 @@ export default function Modal({
   narrow?: boolean;
   children: ReactNode;
 }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [onClose]);
+  const full = useMediaQuery(useTheme().breakpoints.down("sm"));
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section
-        className={"modal" + (narrow ? " narrow" : "")}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <h2>{title}</h2>
-        {children}
-      </section>
-    </div>
+    <Dialog open onClose={onClose} fullScreen={full} maxWidth={narrow ? "xs" : "md"} fullWidth scroll="paper">
+      <DialogTitle>{title}</DialogTitle>
+      <DialogContent dividers sx={{ "& form": { display: "grid", gap: 2, pt: 1 } }}>{children}</DialogContent>
+    </Dialog>
   );
 }

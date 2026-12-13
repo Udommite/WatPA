@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { Alert, Box, Chip, Stack, Typography } from "@mui/material";
+import CancelIcon from "@mui/icons-material/Cancel";
+import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 
 const size = (n: number) =>
   n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
@@ -61,8 +64,7 @@ export default function FileDrop({
     return () => form?.removeEventListener("reset", reset);
   }, []);
   return (
-    <div
-      className={"drop" + (over ? " over" : "") + (files.length ? " has" : "")}
+    <Box
       onDragOver={(e) => {
         e.preventDefault();
         setOver(true);
@@ -82,6 +84,20 @@ export default function FileDrop({
           input.current?.click();
         }
       }}
+      sx={{
+        position: "relative",
+        border: 2,
+        borderStyle: "dashed",
+        borderColor: over || files.length ? "primary.main" : "divider",
+        bgcolor: over ? "action.hover" : "background.paper",
+        borderRadius: 2,
+        p: { xs: 2, sm: 3 },
+        textAlign: "center",
+        cursor: "pointer",
+        transition: "border-color .15s, background-color .15s",
+        "&:hover, &:focus-visible": { borderColor: "primary.main", bgcolor: "action.hover" },
+        outline: "none",
+      }}
     >
       <input
         ref={input}
@@ -91,27 +107,51 @@ export default function FileDrop({
         multiple={multiple}
         required={required}
         tabIndex={-1}
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: 0,
+          width: 1,
+          height: 1,
+          opacity: 0,
+          pointerEvents: "none",
+        }}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => take(Array.from(e.target.files || []))}
       />
-      <strong>{label || "ลากไฟล์มาวางที่นี่"}</strong>
-      <span>หรือคลิกเพื่อเลือกไฟล์</span>
-      {files.length > 0 && (
-        <ul onClick={(e) => e.stopPropagation()}>
-          {files.map((f, i) => (
-            <li key={f.name + i}>
-              {f.name} ({size(f.size)})
-              <button
-                type="button"
-                onClick={() => apply(files.filter((_, j) => j !== i))}
-              >
-                เอาออก
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {bad && <em>{bad}</em>}
-    </div>
+      <Stack spacing={0.5} sx={{ alignItems: "center" }}>
+        <CloudUploadIcon color="primary" sx={{ fontSize: 48 }} />
+        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+          {label || "ลากไฟล์มาวางที่นี่"}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          หรือคลิกเพื่อเลือกไฟล์
+        </Typography>
+        {files.length > 0 && (
+          <Stack
+            direction="row"
+            useFlexGap
+            spacing={1}
+            sx={{ pt: 1, maxWidth: "100%", flexWrap: "wrap", justifyContent: "center" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {files.map((f, i) => (
+              <Chip
+                key={f.name + i}
+                label={`${f.name} (${size(f.size)})`}
+                onDelete={() => apply(files.filter((_, j) => j !== i))}
+                deleteIcon={<CancelIcon titleAccess="เอาออก" />}
+                sx={{ maxWidth: "100%" }}
+              />
+            ))}
+          </Stack>
+        )}
+        {bad && (
+          <Alert severity="warning" sx={{ mt: 1 }} onClick={(e) => e.stopPropagation()}>
+            {bad}
+          </Alert>
+        )}
+      </Stack>
+    </Box>
   );
 }

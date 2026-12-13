@@ -359,3 +359,22 @@ test("admin sets the temple name and general information", async () => {
   assert.equal(me.temple_name, "วัดทดสอบใหม่");
   assert.equal(me.temple_profile.address, "1 ม.2 ต.ทดสอบ");
 });
+
+test("audit log: abbot/admin only, searchable and filterable by user and action", async () => {
+  assert.equal((await call("GET", "/audit", "treasurer")).status, 403);
+  assert.equal((await call("GET", "/audit", "viewer")).status, 403);
+  const all = (await call("GET", "/audit", "abbot")).data;
+  assert.ok(all.rows.length > 5);
+  assert.ok(all.filters.users.length >= 2 && all.filters.actions.includes("delete"));
+  const dels = (await call("GET", "/audit?action=delete", "admin")).data.rows;
+  assert.ok(dels.length >= 1 && dels.every((r: any) => r.action === "delete"));
+  const uid = all.filters.users.find((u: any) => u.name === "treasurer").id;
+  const mine = (await call("GET", "/audit?user=" + uid, "abbot")).data.rows;
+  assert.ok(mine.length >= 1 && mine.every((r: any) => r.user_name === "treasurer"));
+  const found = (await call("GET", "/audit?q=" + encodeURIComponent("ยืมค่าซ่อม"), "abbot")).data.rows;
+  assert.ok(found.length >= 1 && found.every((r: any) => /ยืมค่าซ่อม/.test(r.subject)));
+  assert.equal((await call("GET", "/audit?area=assets", "abbot")).data.rows.every((r: any) => r.area === "assets"), true);
+  // paging: older than the last shown row
+  const page = (await call("GET", "/audit?before=" + encodeURIComponent(all.rows[2].created_at), "abbot")).data;
+  assert.ok(page.rows.every((r: any) => r.created_at < all.rows[2].created_at) && page.filters === null);
+});

@@ -1,6 +1,27 @@
 import FileDrop from "./FileDrop";
 import { useEffect, useMemo, useState } from "react";
 import ExcelJS from "exceljs";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  FormControlLabel,
+  Paper,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
 import Papa from "papaparse";
 import type { RecordRow } from "../shared/model";
 import {
@@ -64,16 +85,22 @@ export default function Reports({
       setBusy(false);
     }
   }
+  const narrow = useMediaQuery(useTheme().breakpoints.down("md"));
+  const sx = { p: { xs: 2, sm: 3 } };
   return (
-    <>
-      <section className="panel">
-        <h3>ทะเบียนทรัพย์สิน</h3>
-        
-        <label>
-          ประเภททรัพย์สิน
-          <select
+    <Stack spacing={2}>
+      <Paper variant="outlined" sx={sx}>
+        <Stack spacing={2}>
+          <Typography variant="h6" component="h3">
+            ทะเบียนทรัพย์สิน
+          </Typography>
+          <TextField
+            select
+            label="ประเภททรัพย์สิน"
             value={type}
             onChange={(e) => setType(e.target.value as RegisterType)}
+            slotProps={{ select: { native: true } }}
+            fullWidth
           >
             {(Object.keys(registerNames) as RegisterType[]).map((t) => (
               <option key={t} value={t}>
@@ -81,153 +108,182 @@ export default function Reports({
                 {formOf(t) === "immovable" ? "ศบว.1" : "ทส.ว-ศบว.1-2"})
               </option>
             ))}
-          </select>
-        </label>
-        {warnings.length > 0 && (
-          <details open>
-            <summary>
-              ข้อควรตรวจสอบ {warnings.length} ข้อ
-            </summary>
-            <ul>
-              {warnings.slice(0, 100).map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-            {warnings.length > 100 && <p>และอีก {warnings.length - 100} ข้อ</p>}
-          </details>
-        )}
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                {template.headers.map((h, i) => (
-                  <th key={i}>{h}</th>
+          </TextField>
+          {warnings.length > 0 && (
+            <Alert severity="warning">
+              <Typography variant="subtitle2">
+                ข้อควรตรวจสอบ {warnings.length} ข้อ
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 3, maxHeight: 240, overflow: "auto" }}>
+                {warnings.slice(0, 100).map((w, i) => (
+                  <li key={i}>{w}</li>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </Box>
+              {warnings.length > 100 && (
+                <Typography variant="body2">และอีก {warnings.length - 100} ข้อ</Typography>
+              )}
+            </Alert>
+          )}
+          {narrow ? (
+            <Stack spacing={1.5}>
               {mapped.slice(0, 100).map((r) => (
-                <tr key={r.id}>
-                  {r.cells.map((c, i) => (
-                    <td
-                      key={i}
-                      style={{
-                        whiteSpace: "pre-wrap",
-                        minWidth: 80,
-                        maxWidth: 220,
-                      }}
-                    >
-                      {c || "-"}
-                    </td>
-                  ))}
-                </tr>
+                <Card key={r.id} variant="outlined">
+                  <CardContent>
+                    {r.cells.map((c, i) => (
+                      <Box key={i} sx={{ display: "flex", gap: 1, py: 0.25 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ flex: "0 0 40%" }}>
+                          {template.headers[i]}
+                        </Typography>
+                        <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                          {c || "-"}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </CardContent>
+                </Card>
               ))}
-            </tbody>
-          </table>
-        </div>
-        
-        <label>
-          <input
-            type="checkbox"
-            checked={accepted}
-            onChange={(e) => setAccepted(e.target.checked)}
-          />{" "}
-          ตรวจข้อมูลแล้ว
-        </label>
-        <div className="form-actions">
-          <button
-            disabled={busy || !accepted || !mapped.length}
-            onClick={() =>
-              void run(async () =>
-                openPreview(
-                  registerHtml(input, location.origin + "/fonts/"),
-                  template.title,
-                ),
-              )
+            </Stack>
+          ) : (
+            <TableContainer sx={{ maxHeight: 520 }}>
+              <Table size="small" stickyHeader>
+                <TableHead>
+                  <TableRow>
+                    {template.headers.map((h, i) => (
+                      <TableCell key={i}>{h}</TableCell>
+                    ))}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {mapped.slice(0, 100).map((r) => (
+                    <TableRow key={r.id} hover>
+                      {r.cells.map((c, i) => (
+                        <TableCell
+                          key={i}
+                          sx={{ whiteSpace: "pre-wrap", minWidth: 80, maxWidth: 220 }}
+                        >
+                          {c || "-"}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={accepted}
+                onChange={(e) => setAccepted(e.target.checked)}
+              />
             }
-          >
-            ดูตัวอย่างและบันทึก PDF
-          </button>
-          <button
-            className="primary"
-            disabled={busy || !accepted || !mapped.length}
-            onClick={() =>
-              void run(async () => {
-                const buffer = await xlsxBuffer(input);
-                downloadBlob(
-                  new Blob([new Uint8Array(buffer as ArrayBuffer)], {
-                    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                  }),
-                  template.id + ".xlsx",
-                );
-              })
-            }
-          >
-            ดาวน์โหลด Excel
-          </button>
-        </div>
-        {busy && <p role="status">กำลังเตรียมไฟล์...</p>}
-        {error && (
-          <p className="warning" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
-      <section className="panel">
-        <h3>สรุปบัญชีรายรับ - รายจ่าย (แบบที่ 1 สำหรับวัด)</h3>
-        
-        <div className="form-actions">
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run(async () =>
-                openPreview(
-                  incomeExpenseHtml(temple, location.origin + "/fonts/"),
-                  "สรุปบัญชีรายรับ - รายจ่าย (แบบเปล่า)",
-                ),
-              )
-            }
-          >
-            ดูตัวอย่างและบันทึก PDF
-          </button>
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run(async () =>
-                downloadBlob(
-                  new Blob(
-                    [
-                      new Uint8Array(
-                        (await incomeExpenseXlsx(temple)) as ArrayBuffer,
-                      ),
-                    ],
-                    {
-                      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    },
+            label="ตรวจข้อมูลแล้ว"
+          />
+          <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <Button
+              variant="outlined"
+              disabled={busy || !accepted || !mapped.length}
+              onClick={() =>
+                void run(async () =>
+                  openPreview(
+                    registerHtml(input, location.origin + "/fonts/"),
+                    template.title,
                   ),
-                  "income-expense-summary.xlsx",
-                ),
+                )
+              }
+            >
+              ดูตัวอย่างและบันทึก PDF
+            </Button>
+            <Button
+              variant="contained"
+              disabled={busy || !accepted || !mapped.length}
+              onClick={() =>
+                void run(async () => {
+                  const buffer = await xlsxBuffer(input);
+                  downloadBlob(
+                    new Blob([new Uint8Array(buffer as ArrayBuffer)], {
+                      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    }),
+                    template.id + ".xlsx",
+                  );
+                })
+              }
+            >
+              ดาวน์โหลด Excel
+            </Button>
+          </Stack>
+          {busy && (
+            <Typography role="status" color="text.secondary">
+              กำลังเตรียมไฟล์...
+            </Typography>
+          )}
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </Paper>
+      <Paper variant="outlined" sx={sx}>
+        <Stack spacing={2}>
+          <Typography variant="h6" component="h3">
+            สรุปบัญชีรายรับ - รายจ่าย (แบบที่ 1 สำหรับวัด)
+          </Typography>
+          <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <Button
+              variant="outlined"
+              disabled={busy}
+              onClick={() =>
+                void run(async () =>
+                  openPreview(
+                    incomeExpenseHtml(temple, location.origin + "/fonts/"),
+                    "สรุปบัญชีรายรับ - รายจ่าย (แบบเปล่า)",
+                  ),
+                )
+              }
+            >
+              ดูตัวอย่างและบันทึก PDF
+            </Button>
+            <Button
+              variant="outlined"
+              disabled={busy}
+              onClick={() =>
+                void run(async () =>
+                  downloadBlob(
+                    new Blob(
+                      [
+                        new Uint8Array(
+                          (await incomeExpenseXlsx(temple)) as ArrayBuffer,
+                        ),
+                      ],
+                      {
+                        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      },
+                    ),
+                    "income-expense-summary.xlsx",
+                  ),
+                )
+              }
+            >
+              ดาวน์โหลด Excel
+            </Button>
+          </Stack>
+        </Stack>
+      </Paper>
+      <Paper variant="outlined" sx={sx}>
+        <Stack spacing={2} sx={{ alignItems: "flex-start" }}>
+          <Typography variant="h6" component="h3">
+            บัญชีภาพทรัพย์สิน
+          </Typography>
+          <Button
+            variant="outlined"
+            disabled={busy}
+            onClick={() =>
+              void run(async () =>
+                openBlobPreview(photoCatalog(input, photos)),
               )
             }
           >
-            ดาวน์โหลด Excel
-          </button>
-        </div>
-      </section>
-      <section className="panel">
-        <h3>บัญชีภาพทรัพย์สิน</h3>
-        
-        <button
-          disabled={busy}
-          onClick={() =>
-            void run(async () =>
-              openBlobPreview(photoCatalog(input, photos)),
-            )
-          }
-        >
-          ดูตัวอย่างและบันทึกบัญชีภาพ PDF
-        </button>
-      </section>
+            ดูตัวอย่างและบันทึกบัญชีภาพ PDF
+          </Button>
+        </Stack>
+      </Paper>
       {canEdit && (
         <Importer
           records={records}
@@ -235,7 +291,7 @@ export default function Reports({
           onChange={onChange}
         />
       )}
-    </>
+    </Stack>
   );
 }
 // Bound the ZIP's declared expansion before handing XML to ExcelJS.
@@ -367,28 +423,39 @@ function Importer({
     }
   }
   return (
-    <section className="panel">
-      <h3>นำเข้าทรัพย์สินจาก Excel / CSV</h3>
-      
-      <FileDrop
-        instant
-        accept=".xlsx,.csv"
-        label="ลากไฟล์ Excel (.xlsx) หรือ CSV มาวางที่นี่"
-        onFiles={(l) => {
-          if (!busy && l[0]) void load(l[0]);
-        }}
-      />
-      {source.length > 0 && (
-        <>
-          <div className="form-grid">
-            {importFields.map(([key, label]) => (
-              <label key={key}>
-                {label}
-                <select
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+      <Stack spacing={2}>
+        <Typography variant="h6" component="h3">
+          นำเข้าทรัพย์สินจาก Excel / CSV
+        </Typography>
+        <FileDrop
+          instant
+          accept=".xlsx,.csv"
+          label="ลากไฟล์ Excel (.xlsx) หรือ CSV มาวางที่นี่"
+          onFiles={(l) => {
+            if (!busy && l[0]) void load(l[0]);
+          }}
+        />
+        {source.length > 0 && (
+          <>
+            <Box
+              sx={{
+                display: "grid",
+                gap: 2,
+                gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(3, 1fr)" },
+              }}
+            >
+              {importFields.map(([key, label]) => (
+                <TextField
+                  key={key}
+                  select
+                  size="small"
+                  label={label}
                   value={mapping[key] || ""}
                   onChange={(e) =>
                     setMapping({ ...mapping, [key]: e.target.value })
                   }
+                  slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
                 >
                   <option value="">ไม่ระบุ / ใช้ค่าเริ่มต้น</option>
                   {headers.map((h) => (
@@ -396,72 +463,69 @@ function Importer({
                       {h}
                     </option>
                   ))}
-                </select>
-              </label>
-            ))}
-          </div>
-          <p>{source.length} รายการ ผิดพลาด {invalid} รายการ</p>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>แถว</th>
-                  <th>รหัส</th>
-                  <th>ชื่อ</th>
-                  <th>ผลตรวจ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.slice(0, 30).map((r) => (
-                  <tr key={r.line}>
-                    <td>{r.line}</td>
-                    <td>{r.data?.code || r.raw[mapping.code]}</td>
-                    <td>{r.data?.name || r.raw[mapping.name]}</td>
-                    <td style={{ whiteSpace: "pre-wrap" }}>
-                      {r.errors.join("; ") || "พร้อมนำเข้า"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          
-          <div className="form-actions">
-            <button disabled={busy} onClick={() => setSource([])}>
-              ยกเลิก
-            </button>
-            <button
-              className="primary"
-              disabled={busy || invalid > 0}
-              onClick={async () => {
-                setBusy(true);
-                setError("");
-                try {
-                  await importAssets(plan.map((r) => r.data));
-                  setResult(
-                    `บันทึก ${plan.length} รายการในเครื่องแล้ว รอซิงก์ทีละรายการกับส่วนกลาง`,
-                  );
-                  setSource([]);
-                  await onChange();
-                } catch (e: any) {
-                  setError(e.message);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              ยืนยันนำเข้า {plan.length} รายการ
-            </button>
-          </div>
-        </>
-      )}
-      {busy && <p>กำลังประมวลผล...</p>}
-      {error && (
-        <p role="alert" className="warning">
-          {error}
-        </p>
-      )}
-      {result && <p role="status">{result}</p>}
-    </section>
+                </TextField>
+              ))}
+            </Box>
+            <Typography>
+              {source.length} รายการ ผิดพลาด {invalid} รายการ
+            </Typography>
+            <TableContainer sx={{ maxHeight: 420 }}>
+              <Table size="small" stickyHeader>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>แถว</TableCell>
+                    <TableCell>รหัส</TableCell>
+                    <TableCell>ชื่อ</TableCell>
+                    <TableCell>ผลตรวจ</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {plan.slice(0, 30).map((r) => (
+                    <TableRow key={r.line}>
+                      <TableCell>{r.line}</TableCell>
+                      <TableCell sx={{ wordBreak: "break-word" }}>{r.data?.code || r.raw[mapping.code]}</TableCell>
+                      <TableCell sx={{ wordBreak: "break-word" }}>{r.data?.name || r.raw[mapping.name]}</TableCell>
+                      <TableCell sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                        {r.errors.join("; ") || "พร้อมนำเข้า"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+            <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <Button variant="outlined" disabled={busy} onClick={() => setSource([])}>
+                ยกเลิก
+              </Button>
+              <Button
+                variant="contained"
+                disabled={busy || invalid > 0}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  try {
+                    await importAssets(plan.map((r) => r.data));
+                    setResult(
+                      `บันทึก ${plan.length} รายการในเครื่องแล้ว รอซิงก์ทีละรายการกับส่วนกลาง`,
+                    );
+                    setSource([]);
+                    await onChange();
+                  } catch (e: any) {
+                    setError(e.message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                ยืนยันนำเข้า {plan.length} รายการ
+              </Button>
+            </Stack>
+          </>
+        )}
+        {busy && <Typography color="text.secondary">กำลังประมวลผล...</Typography>}
+        {error && <Alert severity="error">{error}</Alert>}
+        {result && <Alert severity="success">{result}</Alert>}
+      </Stack>
+    </Paper>
   );
 }

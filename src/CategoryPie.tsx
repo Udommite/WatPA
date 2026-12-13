@@ -1,4 +1,5 @@
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import { Box, List, ListItem, ListItemText, Typography } from "@mui/material";
 
 // One brand hue, varying lightness, so the chart keeps the single-primary-colour look.
 const shade = (i: number, n: number) =>
@@ -8,19 +9,24 @@ export default function CategoryPie({
 }: {
   data: { name: string; value: number }[];
 }) {
-  if (!data.length) return <p className="muted">ยังไม่มีทรัพย์สิน</p>;
+  if (!data.length)
+    return (
+      <Typography variant="body2" color="text.secondary">
+        ยังไม่มีทรัพย์สิน
+      </Typography>
+    );
   const total = data.reduce((s, d) => s + d.value, 0);
   return (
     <>
-      <div style={{ width: "100%", height: 220 }}>
+      <Box sx={{ width: "100%", height: { xs: 200, sm: 220 } }}>
         <ResponsiveContainer>
           <PieChart>
             <Pie
               data={data}
               dataKey="value"
               nameKey="name"
-              innerRadius={55}
-              outerRadius={95}
+              innerRadius="55%"
+              outerRadius="90%"
               paddingAngle={2}
               stroke="#fff"
             >
@@ -36,16 +42,33 @@ export default function CategoryPie({
             />
           </PieChart>
         </ResponsiveContainer>
-      </div>
-      <ul className="legend-list">
+      </Box>
+      <List dense disablePadding>
         {data.map((d, i) => (
-          <li key={d.name}>
-            <i style={{ background: shade(i, data.length) }} />
-            {d.name}
-            <b>{d.value}</b>
-          </li>
+          <ListItem
+            key={d.name}
+            disableGutters
+            secondaryAction={
+              <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                {d.value}
+              </Typography>
+            }
+            sx={{ pr: 5 }}
+          >
+            <Box
+              sx={{
+                width: 12,
+                height: 12,
+                borderRadius: "50%",
+                flexShrink: 0,
+                mr: 1.5,
+                bgcolor: shade(i, data.length),
+              }}
+            />
+            <ListItemText primary={d.name} slotProps={{ primary: { noWrap: true } }} />
+          </ListItem>
         ))}
-      </ul>
+      </List>
     </>
   );
 }
