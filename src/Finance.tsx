@@ -1377,7 +1377,7 @@ function EntryFields({
         กำลังใช้แบบร่างที่บันทึกไว้
       </Alert>
     )}
-    <form
+    <form style={{ display: "grid", gap: 16 }}
       onSubmit={(ev) => {
         ev.preventDefault();
         void Promise.resolve(
@@ -1571,7 +1571,7 @@ function StatementForm({ accounts, busy, act, userId, onClose }: any) {
           กำลังใช้แบบร่างที่บันทึกไว้
         </Alert>
       )}
-      <form
+      <form style={{ display: "grid", gap: 16 }}
         onSubmit={(ev) => {
           ev.preventDefault();
           const form = ev.currentTarget;

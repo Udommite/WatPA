@@ -1598,6 +1598,7 @@ function AssetForm({
         </Alert>
       )}
       <form
+        style={{ display: "grid", gap: 20 }}
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
@@ -1744,14 +1745,14 @@ function AssetForm({
         <Tx
           label="รายละเอียด"
           multiline
-          minRows={3}
+          minRows={2}
           value={d.description}
           onChange={(e: any) => set("description", e.target.value)}
         />
         <Tx
           label="หมายเหตุ"
           multiline
-          minRows={3}
+          minRows={2}
           value={d.notes}
           onChange={(e: any) => set("notes", e.target.value)}
         />
