@@ -644,10 +644,12 @@ function App() {
         </Drawer>
       )}
       <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 1.5, sm: 2, md: 3 } }}>
-        {user.temple_profile?.announcement_on && user.temple_profile?.announcement?.trim() && (
-          <Marquee text={user.temple_profile.announcement} />
-        )}
         <Toolbar />
+        {user.temple_profile?.announcement_on && user.temple_profile?.announcement?.trim() && (
+          <Box sx={{ mb: 2, borderRadius: 3, overflow: "hidden" }}>
+            <Marquee text={user.temple_profile.announcement} />
+          </Box>
+        )}
         {edit !== undefined ? (
           <AssetForm
             old={edit}
