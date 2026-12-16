@@ -1,5 +1,7 @@
 # Deployment, security gates, and recovery
 
+See [install-lan.md](install-lan.md) for the step-by-step LAN-only Windows install.
+
 ## Local/pilot server
 
 `npm ci`, create `.env` from the example or `npm run setup:local`, seed, build, and start. The server listens on 127.0.0.1:3100. Embedded PostgreSQL persists under `data/postgres`; private media under `data/objects`. A single server can serve multiple authenticated clients through an HTTPS reverse proxy, while the embedded engine has one owning process.

@@ -779,6 +779,8 @@ app.use((err: any, _req: any, res: any, _next: any) => {
           : err.message || "ไม่สามารถดำเนินการได้",
   });
 });
-app.listen(Number(process.env.PORT || 3100), "127.0.0.1", () =>
-  console.log("WatPA: http://127.0.0.1:" + (process.env.PORT || 3100)),
+// Loopback by default (a reverse proxy in front). Set HOST=0.0.0.0 only if the LAN may reach it directly.
+const host = process.env.HOST || "127.0.0.1";
+app.listen(Number(process.env.PORT || 3100), host, () =>
+  console.log("WatPA: http://" + host + ":" + (process.env.PORT || 3100)),
 );

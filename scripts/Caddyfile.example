@@ -1,0 +1,7 @@
+# HTTPS for the LAN. Replace wat.local with the name or fixed IP your devices will use.
+# "tls internal" makes Caddy create its own private certificate authority (no internet needed).
+wat.local {
+    tls internal
+    encode gzip
+    reverse_proxy 127.0.0.1:3100
+}
