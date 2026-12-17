@@ -312,15 +312,27 @@ function App() {
     void notify(message, /^เพิ่มรายการ|สำเร็จ|แล้ว$/.test(message) ? "success" : "error");
     setMessage("");
   }, [message]);
+  // "Online" means the temple server answers (works on a LAN with no internet).
   useEffect(() => {
-    const up = () => setOnline(navigator.onLine);
-    window.addEventListener("online", up);
-    window.addEventListener("offline", up);
+    let alive = true;
+    const ping = () =>
+      fetch("/api/public", { cache: "no-store" })
+        .then((r) => alive && setOnline(r.ok))
+        .catch(() => alive && setOnline(false));
+    void ping();
+    const timer = setInterval(ping, 15000);
+    window.addEventListener("online", ping);
+    window.addEventListener("offline", ping);
     return () => {
-      window.removeEventListener("online", up);
-      window.removeEventListener("offline", up);
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("online", ping);
+      window.removeEventListener("offline", ping);
     };
   }, []);
+  useEffect(() => {
+    if (online && user) void sync();
+  }, [online]);
   useEffect(() => {
     if (!user) return;
     void refresh();
@@ -554,8 +566,8 @@ function App() {
         (syncing
           ? "กำลังส่งข้อมูล..."
           : online
-            ? "เชื่อมต่ออินเทอร์เน็ตแล้ว"
-            : "ไม่มีอินเทอร์เน็ต") +
+            ? "เชื่อมต่อเซิร์ฟเวอร์วัดแล้ว"
+            : "ไม่ได้เชื่อมต่อเซิร์ฟเวอร์วัด") +
         (ops.length > 0 ? ` (รอส่ง ${ops.length} รายการ)` : "")
       }
       sx={{ maxWidth: { xs: 200, sm: "none" } }}

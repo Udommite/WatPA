@@ -105,7 +105,7 @@ export async function login(
   let cfg = await db.table("settings").get(email);
   if (!cfg) {
     if (!onlineUser)
-      throw new Error("อุปกรณ์นี้ต้องเข้าสู่ระบบออนไลน์ครั้งแรก");
+      throw new Error("เข้าสู่ระบบครั้งแรกบนเครื่องนี้ต้องเชื่อมต่อเครือข่ายของวัด (เซิร์ฟเวอร์ต้องเปิดอยู่)");
     cfg = { id: email, salt: b64(crypto.getRandomValues(new Uint8Array(16))) };
     await db.table("settings").put(cfg);
   }
@@ -132,7 +132,7 @@ export async function login(
     const cached = await get("identity");
     user = onlineUser || cached;
     if (!user || (!onlineUser && Date.parse(user.offline_until) < Date.now()))
-      throw new Error("การเข้าถึงออฟไลน์หมดอายุ กรุณาเชื่อมต่ออินเทอร์เน็ต");
+      throw new Error("การใช้งานแบบไม่เชื่อมต่อหมดอายุ กรุณาเชื่อมต่อเครือข่ายของวัดแล้วเข้าสู่ระบบอีกครั้ง");
     if (cached && onlineUser && cached.id !== onlineUser.id)
       throw new Error("Identity mismatch");
     await put("identity", user);
@@ -168,7 +168,7 @@ export const photos = () => list("photo:");
 export const documents = () => list("document:");
 function allowed() {
   if (!key || !user || Date.parse(user.offline_until) < Date.now())
-    throw new Error("กรุณาเข้าสู่ระบบออนไลน์ใหม่");
+    throw new Error("กรุณาเชื่อมต่อเครือข่ายของวัดแล้วเข้าสู่ระบบใหม่");
 }
 export async function importAssets(values: unknown[]) {
   return navigator.locks.request("watassets-sync", async () => {
@@ -343,7 +343,8 @@ export async function resolve(op: Operation, data: any) {
 }
 let busy = false;
 export async function sync(onUpdate: () => void = () => {}) {
-  if (busy || !key || !navigator.onLine) return;
+  // No navigator.onLine check: on a LAN with no internet browsers may report "offline" even though the temple server is reachable.
+  if (busy || !key) return;
   busy = true;
   try {
     await navigator.locks.request("watassets-sync", async () => {
