@@ -57,9 +57,13 @@ export function planImport(
       if (Object.values(raw).some((v) => v === "#FORMULA!"))
         throw new Error("ไม่รับเซลล์สูตร กรุณาแปลงเป็นค่าก่อน");
       const type =
-        ({ สังหาริมทรัพย์: "movable", อสังหาริมทรัพย์: "immovable" } as any)[
-          cell("type")
-        ] ||
+        ({
+          สังหาริมทรัพย์: "movable",
+          สังหาริมทรัพย์ที่เคลื่อนที่ได้: "movable",
+          สังหาริมทรัพย์ที่เคลื่อนที่ไม่ได้: "fixed_movable",
+          วัสดุ: "supplies",
+          อสังหาริมทรัพย์: "immovable",
+        } as any)[cell("type")] ||
         cell("type") ||
         "movable";
       const find = (kind: string, value: string) => {

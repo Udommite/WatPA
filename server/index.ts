@@ -15,6 +15,7 @@ import { z } from "zod";
 import { db, transaction, dataDir } from "./db.ts";
 import {
   assetSchema,
+  assetTypes,
   admin,
   isAbbot,
   canRead,
@@ -264,7 +265,7 @@ const taxonomy = z.object({
   name: z.string().trim().min(1).max(200),
   parent_id: z.string().uuid().nullable(),
   active: z.boolean(),
-  type: z.enum(["movable", "immovable"]).optional(),
+  type: z.enum(assetTypes).optional(),
   fields: z.array(z.string().max(80)).max(30).optional(),
 });
 app.post("/api/sync", async (req, res) => {

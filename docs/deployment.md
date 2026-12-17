@@ -8,21 +8,13 @@ See [install-lan.md](install-lan.md) for the step-by-step LAN-only Windows insta
 
 Use a persistent volume, encrypted OS disk, dedicated service account, process supervision, and restricted filesystem ACLs. Never serve `data/`, `.env`, or the repository root as static files. Only `dist/` is public. Run behind a TLS reverse proxy and set `COOKIE_SECURE=true`. Do not enable permissive CORS. Android camera and service workers require a secure context; localhost is only a development exception on the same machine.
 
-Example Caddy configuration on the same host:
-
-```caddy
-assets.example.org {
-    reverse_proxy 127.0.0.1:3100
-}
-```
-
-Replace the example domain with one controlled by the temple and configure DNS. Start the application as a Windows service or Linux systemd unit with its working directory set to the checkout. Keep logs private. Deployments were not performed or externally verified during this implementation.
+For HTTPS on a closed network use Caddy with its own private certificate (`tls internal`); see `scripts/Caddyfile.example` and [install-lan.md](install-lan.md). No domain name, public DNS, or internet access is needed. Start the application as a Windows service with its working directory set to the checkout. Keep logs private.
 
 ## External PostgreSQL
 
 Set `DATABASE_URL` to an authorized PostgreSQL database connection using TLS with certificate verification. Apply migrations with a migration role; before a production launch, extract automatic startup DDL/backfill into a separate migration job and use a restricted runtime role. Policies use transaction-local `app.temple_id`. Verify RLS under the actual runtime role: table owners/superusers bypass standard RLS. Do not use a database administrator or a publicly exposed direct client credential as a substitute for tenant authorization.
 
-Current object files are a private filesystem store. For horizontally scaled hosting, implement a shared private S3-compatible store, presigned read URLs after authorization, upload checksum verification, quotas, and lifecycle policies. Do not deploy multiple hosts with independent object directories.
+Uploaded files are kept in a private filesystem store under `data/objects` on the server PC. Run a single server; do not run several hosts with independent object directories.
 
 ## Backup
 

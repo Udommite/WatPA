@@ -441,3 +441,26 @@ test("admin deletes photos, assets and inventory rounds; others cannot", async (
   assert.ok(rows.find((r: any) => r.id === assetId).deleted_at);
   assert.ok(rows.find((r: any) => r.id === round).deleted_at);
 });
+
+test("categories can be created for all four asset types", async () => {
+  for (const type of ["movable", "fixed_movable", "supplies", "immovable"])
+    assert.equal(
+      (
+        await request(
+          "/sync",
+          op("category", { name: "ทดสอบ " + type, type, parent_id: null, active: true }),
+        )
+      ).status,
+      200,
+      type,
+    );
+  assert.notEqual(
+    (
+      await request(
+        "/sync",
+        op("category", { name: "ประเภทผิด", type: "bogus", parent_id: null, active: true }),
+      )
+    ).status,
+    200,
+  );
+});

@@ -48,10 +48,8 @@ Tests launch a real disk-backed PostgreSQL engine and HTTP server, verify sessio
 
 ## Deployment and backup
 
-See [deployment.md](docs/deployment.md). Local evaluation is preconfigured. No hosted deployment, Supabase project, cloud storage account, or public inventory was created. `DATABASE_URL` points the API at PostgreSQL (required). For local work run `scripts/db-start.ps1` to start a project-owned PostgreSQL on port 5433. The server binds to loopback for reverse-proxy deployment.
+WatPA is built to run entirely on a local network with no internet: fonts and all assets are bundled, nothing is fetched from outside hosts (a test checks this), and PostgreSQL and the uploaded files stay on the server PC. See [install-lan.md](docs/install-lan.md) for the step-by-step Windows LAN install and [deployment.md](docs/deployment.md) for security and backup notes. `DATABASE_URL` points the API at PostgreSQL (required). For local work run `scripts/db-start.ps1` to start a project-owned PostgreSQL on port 5433. The server binds to loopback; put a local HTTPS reverse proxy (Caddy) in front for other devices.
 
 ## References
 
-- [WorkWat](https://workwat.com/) advertises cloud asset registers and shared workflows; the UI and code here are original.
-- [TempleLedger](https://templeledger.com/) was opened, but its page did not expose readable content to the research tool. Offline desktop behavior is treated as the user-provided product reference, not independently verified vendor functionality.
-- The local 2567 manual was visually reviewed on printed pages 75–76 and 200–210; exact transcriptions, source hash, and ambiguities are in [regulatory-reference.md](docs/regulatory-reference.md). Financial-accounting changes are not assumed to change these register forms.
+- The local 2567 manual was visually reviewed on printed pages 75-76 and 200-210; exact transcriptions, source hash, and ambiguities are in [regulatory-reference.md](docs/regulatory-reference.md). Financial-accounting changes are not assumed to change these register forms.
