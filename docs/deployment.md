@@ -1,6 +1,6 @@
 # Deployment, security gates, and recovery
 
-See [install-lan.md](install-lan.md) for the step-by-step LAN-only Windows install.
+See [install-lan.md](install-lan.md) (Windows) or [install-ubuntu.md](install-ubuntu.md) (Ubuntu) for the step-by-step LAN-only install.
 
 ## Local/pilot server
 
