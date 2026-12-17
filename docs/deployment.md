@@ -1,6 +1,6 @@
 # Deployment, security gates, and recovery
 
-See [install-lan.md](install-lan.md) (Windows) or [install-ubuntu.md](install-ubuntu.md) (Ubuntu), [install-xubuntu.md](install-xubuntu.md) (lightweight Linux) for the step-by-step LAN-only install.
+See [install-lan.md](install-lan.md) (Windows) or [install-ubuntu.md](install-ubuntu.md) (Ubuntu), [install-debian.md](install-debian.md) (smallest ISO), [install-xubuntu.md](install-xubuntu.md) (lightweight desktop) for the step-by-step LAN-only install.
 
 ## Local/pilot server
 
